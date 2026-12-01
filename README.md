@@ -80,6 +80,7 @@ almost nothing.
 | `georest.fema.nfhl` | FEMA's National Flood Hazard Layer: the flood zone at a point, when that map took effect, and new maps that are pending or preliminary |
 | `georest.fema.openfema` | OpenFEMA disaster declarations: by declared county, or one row per disaster |
 | `georest.cloud.stac` | STAC (SpatioTemporal Asset Catalog) APIs, the standard cloud imagery catalogs use: the catalogs georest knows, their collections, scenes over a place and dates, a scene's file links and footprints. Finds data and returns links; it never reads pixels |
+| `georest.cloud.sourcecoop` | Source Cooperative (source.coop), a host of open datasets with no STAC search API: search its dataset catalog by word and place, and get each dataset's `data.source.coop` folder |
 | `georest.noaa` | NWS alerts, forecasts and observations (one unit system per call), NWPS river gauges with flood stages, CO-OPS tides, NHC active storms |
 
 `esri` is the Esri/ArcGIS provider, `usgs` the USGS provider, `usfs` the
