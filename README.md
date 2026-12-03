@@ -19,7 +19,8 @@ Documentation: **[georest.io](https://georest.io)**.
 ## Quick start
 
 ```python
-from georest.esri import edw, portal, services
+from georest.esri import portal, services
+from georest.usfs import edw
 
 # Search the USFS EDW catalog by keyword or theme
 hits = edw.search_edw_services("fire")
@@ -35,8 +36,10 @@ geojson = edw.query_features(
 # or any ArcGIS Enterprise install
 results = portal.searchPortal("naip 2023", portal="agol")
 
-# Generic ArcGIS service operations
+# Generic ArcGIS service operations, on any layer (EDW's queries are these)
 tile_url = services.getImageServiceTileUrl("https://.../ImageServer")
+fires = services.queryFeatureService(edw.layer_url("EDW_MTBS_01", 62),
+                                     max_features=5000, if_more="page")
 
 # USGS Water Data: find gages in a box, pull a month of daily discharge
 from georest.usgs import waterdata
@@ -68,15 +71,45 @@ The provider modules are also re-exported at the top level, so `from georest imp
 and `from georest import waterdata` work too. They load lazily, so `import georest` costs
 almost nothing.
 
+## Maps
+
+`georest.view` draws ArcGIS services, GeoJSON and XYZ tiles on an interactive
+map, with query, legends, time lapses and area charts. `Map.addLayer` works out
+what it was given: an ArcGIS feature layer, map service or image service URL, a
+tile URL with `{z}`, `{x}` and `{y}`, or GeoJSON (a URL, text or a dict).
+
+```python
+from georest.view import Map
+
+Map.addLayer("https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer",
+             {"layers": "show:28"}, "Flood hazard")
+Map.addLayer("https://services3.arcgis.com/T4QMspbfLg3qTGWY/arcgis/rest/services/"
+             "WFIGS_Interagency_Perimeters_Current/FeatureServer/0", {}, "Fire perimeters")
+# an image service: every scene in a window, combined per pixel by a reducer
+Map.addLayer("https://landsat2.arcgis.com/arcgis/rest/services/Landsat/MS/ImageServer",
+             {"time": ("2020-06-01", "2020-09-30"), "reducer": "min"}, "Landsat summer 2020")
+# tiles: Query shows the color under the click, named by classLegendDict
+Map.addLayer("https://basemap.nationalmap.gov/arcgis/rest/services/USGSHydroCached/MapServer/tile/{z}/{y}/{x}",
+             {"classLegendDict": {"Water body": "cbe6ff"}}, "Hydrography")
+Map.addLayer("https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_week.geojson", {}, "Earthquakes")
+Map.setCenter(-105.1, 40.6, 9)
+Map.turnOnInspector()
+Map.view()                       # or Map.export_html("map.html")
+```
+
+For a time-enabled image or map service shown as a time lapse, one frame per
+time step, use `Map.addTimeLapse(url, viz, name)`. `examples/view_example.py`
+shows every kind of input.
+
 ## Layout
 
 | Import path | What it covers |
 |---|---|
-| `georest.esri.edw` | USFS EDW: catalog search, layer-role tagging, FGDC/ISO metadata, feature and analytic queries |
 | `georest.esri.portal` | ArcGIS Portal search and service metadata |
-| `georest.esri.services` | Generic Image/Map/Feature Service queries and raster operations |
+| `georest.esri.services` | Generic Image/Map/Feature Service queries (one request, or paged past the server's limit), window-function analytics, and raster operations |
 | `georest.usgs.waterdata` | USGS Water Data OGC API: monitoring locations, daily/continuous values, field measurements, peaks, time-series metadata |
 | `georest.usfs` | Forest Service FIA estimates (EVALIDator) with sampling errors, LCMS land cover/use/change summaries, and the two side by side |
+| `georest.usfs.edw` | The Forest Service Enterprise Data Warehouse (EDW): catalog search, layer-role tagging, FGDC/ISO metadata, and feature and analytic queries through `georest.esri.services`. It was `georest.esri.edw` until 0.5.2; that name still works, with a deprecation warning |
 | `georest.fema.nfhl` | FEMA's National Flood Hazard Layer: the flood zone at a point, when that map took effect, and new maps that are pending or preliminary |
 | `georest.fema.openfema` | OpenFEMA disaster declarations: by declared county, or one row per disaster |
 | `georest.cloud.stac` | STAC (SpatioTemporal Asset Catalog) APIs, the standard cloud imagery catalogs use: the catalogs georest knows, their collections, scenes over a place and dates, a scene's file links and footprints. Finds data and returns links; it never reads pixels |
@@ -165,7 +198,7 @@ georest-check-themes          # report drift vs. the live EDW catalog
 georest-check-themes --emit   # + paste-ready _SERVICE_THEMES entries
 ```
 
-`edw._SERVICE_THEMES` is hand-curated and powers theme filtering and description
+`georest.usfs.edw._SERVICE_THEMES` is hand-curated and powers theme filtering and description
 matching. EDW publishes and retires services without notice, so the table rots
 quietly - an untyped service still appears in search results, but as theme
 `uncategorized` with no description for keyword matching to reach. Exit status is
@@ -178,7 +211,7 @@ repository root happened to be on `sys.path`. Update imports:
 
 ```python
 from RESTesri import edw                    # before
-from georest.esri import edw            # after
+from georest.usfs import edw            # after
 
 from RESTesri._http import fetch_json       # before
 from georest.esri._http import fetch_json   # after

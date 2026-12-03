@@ -85,8 +85,7 @@ mcp = [
 examples = [
     "jupyterlab>=4.0",
     "ipython>=8.0",
-    "plotly>=5.0",                    # the guides' interactive charts
-    "folium>=0.15",                   # and maps
+    "plotly>=5.0",                    # the guides' interactive charts (maps are georest.view)
     "rasterio>=1.3",                  # guide_fire_imagery reads one COG window; georest itself never reads pixels
 ]
 

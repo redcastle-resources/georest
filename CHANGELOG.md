@@ -36,6 +36,224 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Sentinel-2 scenes over the 2020 Cameron Peak fire with `stac`, charts when they were taken,
   maps their footprints, and hands one image file to `rasterio` to read. `rasterio` joins the
   `examples` extra.
+## [0.6.3] - 2026-11-28
+
+### Changed
+
+- A layer's loading bar shows a sliver as soon as its tiles start loading
+  (at 0% the row looked idle), pulses while tiles are still coming in, and
+  holds still once every tile is in.
+
+- geoView: double-click no longer zooms the map, so a Query click queries at
+  once instead of waiting 300 ms for a possible second click. Zoom with the
+  wheel, the + and - buttons or a pinch.
+- Chart area settings show "Transition years" only when a layer charts as a
+  Sankey.
+- A Sankey's subtitle and saved image show the years it covers as one span,
+  earliest start to latest end ("1985-2022"), with a "-" like the line
+  charts, whether its periods are single years or ranges.
+- A transition period row takes a year (the default) or a range written the
+  older way ("1985-1987"). Ranges given in the url or the run script show as
+  ranges instead of as their start year.
+- Transition periods can mix years and ranges:
+  `[[1985, 1988], 1990, 2000, [2021, 2023]]`, from the run script
+  (`sankeyTransitionPeriods`) or the url. A range charts its years' most
+  common class. Bare years in a mixed list used to be dropped or, in
+  validation, to stop the Sankey. An ArcGIS image service Sankey takes single
+  years and says so when given a range.
+- Every example notebook has Colab and GitHub links, and installs georest
+  when it is missing, so the Colab link runs.
+
+### Fixed
+
+- A long subtitle on an output card no longer squeezes its title to a word
+  per line: the subtitle moves under the title.
+
+## [0.6.2] - 2026-11-26
+
+### Added
+
+- Chart area on XYZ tile layers. With `canAreaChart`, geoView reads the
+  layer's own tiles over the area in the browser (the tile server must allow
+  CORS; one that does not gets an error naming the layer) and charts from
+  their colors: area by class for a layer with a `classLegendDict`, the mean
+  for a layer with a color ramp (`palette`, `min`, `max`, each color read back
+  to a value along the ramp), and area by color, the twelve largest plus
+  "Other", for a layer with neither. Areas are each pixel's Web Mercator
+  ground area; the zoom steps down until at most 64 tiles cover the area.
+- Tile time lapses: `Map.addTimeLapse` takes tile templates, a dict
+  `{label: template}` or one template with `{time}` and `viz["times"]`
+  (`viz["labels"]` names the frames). Chart area charts each frame's class
+  areas or mean over time, and with `"sankey": True` a thematic time lapse's
+  class transitions between periods. Query reads the frame shown. The map
+  document has a new layer type, `xyz.timelapse`.
+- `Map.addTileLayer` takes `viz` (`palette`, `min`, `max`, `canAreaChart`,
+  `areaChartParams`, `legendTitle`), and `Map.addLayer` passes a tile layer's
+  viz through, so a tile layer with a color ramp has a ramp legend.
+- Past its `maxZoom`, a tile layer (and a tile time lapse) shows its
+  `maxZoom` tiles enlarged instead of asking the server for tiles it does not
+  have.
+- The geoView starter notebook charts NASA GIBS tile services: MODIS land
+  cover as a time lapse with class areas and a Sankey, and MODIS NDVI's
+  monthly mean.
+
+### Fixed
+
+- `edw.search_edw_services(theme=...)` with a theme EDW does not have (the
+  docstring's own `theme="recreation"`) returned no services, silently. It now
+  raises `ValueError` naming the valid themes and suggesting the word as a
+  query instead.
+
+### Changed
+
+- `Map.view()` takes `open_browser` and `open_iframe` the way geeViz's does:
+  setting one opens only that one, turning one off opens the other, and both
+  can be on. In a notebook, `Map.view(open_browser=True)` now opens the
+  browser (it used to frame the map anyway).
+- `Map.view()` says where it serves from: the viewer's folder and address,
+  then the map's URL (or, for a map framed inline in a notebook, where its
+  files come from).
+- On phones the tab bar along the bottom (Layers, Tools, Output) is 3rem tall
+  instead of 4rem.
+- `wind-particles.js` moved from `static/js/vendor/` to `static/js/`. It is
+  geeViz's own particle code, not a third-party file.
+- The example notebooks have short titles.
+- The example notebooks find their services by searching (`portal.searchPortal`,
+  `edw.search_edw_services`, the USGS site search) instead of starting from
+  typed-in URLs, service names and site ids.
+- geoView's Query tool queries on a single click (a tap on phones) instead of
+  a double-click. A double-click zooms the map and queries nothing: a click
+  waits 300 ms, and a second click near it in that time makes both the
+  double-click. The pin marks the point queried until the next click or until
+  Query is turned off; Escape closes the query popup.
+- While Query is on, pointing at a feature of a visible GeoJSON or ArcGIS
+  feature layer highlights it and shows its name (a name, title or label
+  field, the layer's display field, or the layer name). Hover reads only what
+  is already drawn and asks no server. It is off on touch screens.
+- A double-click zooms the map in geoView unless Distance, Area or Chart
+  area's Draw is using it to finish a shape.
+
+## [0.6.1] - 2026-11-25
+
+### Fixed
+
+- `Map.view()` in a notebook no longer prints IPython's "Consider using
+  IPython.display.IFrame instead" warning under every map.
+
+### Added
+
+- `examples/geoview_starter.ipynb`, the geoView starter notebook: geoView
+  one capability at a time, from one GeoJSON layer to time lapses charted as
+  line charts and Sankeys, charts of drawn areas, and a saved web page. The other example notebooks gain
+  maps and charts too: time lapses with area charts in the imagery, fire
+  history and USFS examples, owner groups by county in the forest inventory
+  guide, and more maps in the EDW, services, streamflow and water data
+  examples.
+
+### Changed
+
+- The viewer's messages say geoView, not Delta (its name while it was built
+  in geeViz, where it is now the "geoview" skin).
+- geoView shows the georest logo (in the sidebar, the phone menu and the
+  browser tab) instead of geeViz's. A map document can name a logo the
+  viewer ships with `brand.logo`; geeViz names `"geeviz"` for its own maps.
+- The example notebooks map with `georest.view` instead of folium, and every
+  example with something to place on a map now has one: the guides to fire
+  history, streamflow, imagery services and forest inventory (Oregon's FIA
+  county estimates, by county), and the EDW, water data, services and USFS
+  examples. The fire history guide asks EDW to simplify perimeters
+  (`max_allowable_offset`) instead of thinning them in Python, which had
+  collapsed every ring. The `examples` extra no longer installs folium.
+
+## [0.6.0] - 2026-11-25
+
+### Added
+
+- `georest.view`: geoView, an interactive map viewer for ArcGIS, GeoJSON and
+  XYZ tile layers (and Earth Engine layers, when a map carries them). It is
+  geeViz's Delta viewer, moved here so it can be used without Earth Engine.
+  - `from georest.view import Map` gives a map with geeViz's method names:
+    `addEsriFeatureService`, `addEsriMapService`, `addEsriImageService`,
+    `addLayer` (GeoJSON), `addTileLayer`, `addTimeLapse`,
+    `addAreaChartLayer`, `setCenter`, `centerObject`, `turnOnInspector` and
+    the rest. `Map.view()` opens it, `Map.export_html(path)` saves it as one
+    page.
+  - A map is a JSON document (`geoview: 1`, its layers, view and commands),
+    read by the page inline or from `?doc=` on the same site.
+  - `Map.view()` runs a small local server (port 8765, or `GEOVIEW_PORT`)
+    whose `/proxy` sends secured ArcGIS requests with the token added on the
+    server, so a token never reaches the page. It forwards only ArcGIS REST
+    paths on public addresses, answers only the server's own pages, and sends
+    a token only to the service it was given for. A public service that
+    refuses cross-site requests is asked again through `/proxy`. Run as a
+    script, the server keeps serving after the script ends, until Ctrl+C.
+  - In a notebook, `Map.view()` shows a self-contained page (the map inline,
+    geoView's files from jsDelivr at this release), so maps show on hosted
+    notebooks and in saved output. A map with a secured layer is shown from
+    the local server instead.
+  - `Map.addLayer` works out what it was given: an ArcGIS service URL (feature
+    layer, map service or image service, its options in `viz`), a tile URL
+    with `{z}`, `{x}` and `{y}`, a GeoJSON URL (loaded by the viewer), GeoJSON
+    text, or GeoJSON data. `Map.addTimeLapse` takes a time-enabled ArcGIS
+    service. The specific methods still work.
+  - `viz["reducer"]` on an ArcGIS image service ("first", "last", "min",
+    "max", "mean", "sum", "blend") combines overlapping rasters, as an
+    ArcGIS `mosaicRule` mosaic operation.
+  - Query on a tile layer shows the color under the click, and the
+    `classLegendDict` class nearest that color.
+  - In notebooks and exported pages, the viewer's files load from a CDN; a
+    Google Maps key ships by default and `Map.setMapsKey()` or
+    `GOOGLE_MAPS_API_KEY` replaces it.
+
+## [0.5.2] - 2026-11-24
+
+### Changed
+
+- EDW moved to `georest.usfs.edw`, beside FIA and LCMS: georest files a data
+  source under the agency that publishes it, as `georest.fema.nfhl` and
+  `georest.nifc.perimeters` already were. `from georest import edw` gives the new
+  module. `georest.esri.edw` (and 0.4's `georest.restesri.edw`) still import that
+  same module, with a `DeprecationWarning`; importing `georest.esri` alone no
+  longer loads EDW.
+- EDW is built on `georest.esri`. Its queries are
+  `services.queryFeatureService`, `services.queryAnalytic` and
+  `services.topNPerGroup` on the EDW layer, `get_layer_info` is
+  `services.getLayerInfo`, and the catalog and service details come from
+  `portal.getServiceMetadata`. What stays EDW's own is the catalog search with
+  its themes, layer roles and the FGDC/ISO metadata. The function names,
+  arguments and results are unchanged; `get_layer_info` on a group layer now
+  raises `ValueError` naming its sub-layers, as `services.getLayerInfo` does,
+  rather than returning an empty layer.
+- An Esri error object in a 200 answer is raised as `EsriServiceError`
+  (from `georest.esri`), both a `ValueError`, which `services` and `portal`
+  raised, and a `RuntimeError`, which EDW raised, so either `except` keeps
+  catching it.
+- `services.queryFeatureServiceCount` POSTs a spatial count, since a polygon
+  can be longer than a URL may be.
+
+### Added
+
+- `services.queryFeatureService(..., if_more=)`: `"raise"` (the default, as
+  before), `"truncate"` (one request, keeping what the server returns, with the
+  workaround for servers that answer a complex area with zero features) or
+  `"page"` (a page of the layer's own `maxRecordCount` at a time). Also
+  `in_sr` and `max_allowable_offset`. Paging and that workaround were EDW's
+  alone; now any ArcGIS layer has them, FEMA's and NIFC's included.
+- `services.queryAnalytic` and `services.topNPerGroup`: server-side window
+  functions on any ArcGIS layer that supports `queryAnalytic`.
+- `edw.service_url` and `edw.layer_url`: the full URL of an EDW service or
+  layer, for any `georest.esri` call.
+
+## [0.5.1] - 2026-11-20
+
+### Added
+
+- `georest.nifc.perimeters`: wildfire perimeters from the National
+  Interagency Fire Center by fire name. `find_fires(name, year=...)` lists
+  the matches, and `fire_perimeter(name, year=...)` returns the official
+  interagency perimeter as GeoJSON with its acres and its discovery,
+  containment and fire-out dates. geeViz's `fireLib.burn` builds its
+  before/after windows from those dates.
 
 ## [0.5.0] - 2026-11-02
 
@@ -331,7 +549,12 @@ on `sys.path`.
 - All five `sys.path.insert(...)` bootstraps (two CLIs, three notebooks), made
   unnecessary by the `src/` layout plus an editable install.
 
-[Unreleased]: https://github.com/redcastle-resources/georest/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/redcastle-resources/georest/compare/v0.6.3...HEAD
+[0.6.3]: https://github.com/redcastle-resources/georest/compare/v0.6.2...v0.6.3
+[0.6.2]: https://github.com/redcastle-resources/georest/compare/v0.6.1...v0.6.2
+[0.6.1]: https://github.com/redcastle-resources/georest/compare/v0.6.0...v0.6.1
+[0.6.0]: https://github.com/redcastle-resources/georest/compare/v0.5.1...v0.6.0
+[0.5.1]: https://github.com/redcastle-resources/georest/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/redcastle-resources/georest/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/redcastle-resources/georest/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/redcastle-resources/georest/compare/v0.2.0...v0.3.0

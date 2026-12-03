@@ -11,12 +11,13 @@ import pathlib
 import unittest
 
 import georest
-from georest.esri import edw, portal, services
+from georest.esri import portal, services
+from georest.usfs import edw
 
 
 class TestReExports(unittest.TestCase):
     def test_reexports_are_the_same_objects(self):
-        """georest.edw must BE georest.esri.edw, not a copy.
+        """georest.edw must BE georest.usfs.edw, not a copy.
 
         tests/support.py patches the network layer with setattr() on the
         module object. If the two import paths yielded distinct modules, a
@@ -31,10 +32,10 @@ class TestReExports(unittest.TestCase):
         self.assertIs(lazy_edw, edw)
 
     def test_subpackage_is_reachable_both_ways(self):
-        """`from georest import esri` and `georest.esri` agree, and
-        both are the module `edw` actually lives in."""
-        from georest import esri as imported
-        self.assertIs(imported, georest.esri)
+        """`from georest import usfs` and `georest.usfs` agree, and
+        both are the package `edw` actually lives in."""
+        from georest import usfs as imported
+        self.assertIs(imported, georest.usfs)
         self.assertIs(imported.edw, edw)
 
     def test_dunder_all_is_resolvable(self):
@@ -149,6 +150,10 @@ class TestNoThirdPartyImports(unittest.TestCase):
     NOAA_EXTRA = {"pandas"}
     #: cloud returns DataFrames; pandas is imported inside functions.
     CLOUD_EXTRA = {"pandas"}
+    #: view serves pages from the standard library; IPython is optional.
+    VIEW_EXTRA = {"socket", "socketserver", "ipaddress", "mimetypes", "shutil", "string", "copy", "calendar", "atexit",
+                  "IPython"}
+
 
     def _allowed_for(self, path):
         # georest.frames turns esri's GeoJSON into DataFrames; it is the one
@@ -169,6 +174,11 @@ class TestNoThirdPartyImports(unittest.TestCase):
             return self.ALLOWED | self.NOAA_EXTRA
         if "cloud" in path.parts:
             return self.ALLOWED | self.CLOUD_EXTRA
+        # georest.view (geoView): a local server and pages, standard library
+        # only; IPython only inside the function that shows a notebook frame
+        if "view" in path.parts:
+            return self.ALLOWED | self.VIEW_EXTRA
+
         return self.ALLOWED
 
     def test_package_imports_only_stdlib(self):
@@ -204,6 +214,25 @@ class TestNoThirdPartyImports(unittest.TestCase):
                     names = [(node.module or "").split(".")[0]]
                 with self.subTest(file=path.name):
                     self.assertNotIn("ee", names)
+
+    def test_ipython_is_only_imported_inside_a_function(self):
+        """georest.view shows a notebook frame when IPython is there; importing
+        georest.view must work without it."""
+        root = pathlib.Path(georest.__file__).parent
+        for path in sorted(root.rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in tree.body:
+                names = []
+                if isinstance(node, ast.Import):
+                    names = [a.name.split(".")[0] for a in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.level == 0:
+                    names = [(node.module or "").split(".")[0]]
+                with self.subTest(file=path.name):
+                    self.assertNotIn("IPython", names)
+
+    def test_view_is_part_of_the_package(self):
+        from georest import view
+        self.assertTrue(pathlib.Path(view.STATIC_DIR).is_dir())
 
     def test_declared_runtime_dependencies_are_only_pandas(self):
         import importlib.metadata as md
