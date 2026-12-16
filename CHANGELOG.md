@@ -29,6 +29,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Map.addLayer` drew a GeoDataFrame in a projected coordinate system with its meters read as degrees, so it
   was nowhere on the map, and a date column raised `TypeError`. Tables now go on the map in degrees with
   dates as text; one with no coordinate system whose coordinates are not degrees is refused, saying so.
+- `lidar.trees` counted birds and stray returns as trees (279 m in Boulder). Cells over `max_height` (default
+  120 m, just over the tallest tree known) are left out. `lidar.rasters` says which tiles it has read.
+- The skills: an alert is over at `ends` (they showed `expires`, when the message lapses, which for a quarter of
+  alerts is before the event starts); the flood map opens at zoom 14, where FEMA starts drawing its zones; lidar
+  reads the newest flight, not every one; the fire weather table's UTC times convert without an error.
 - `usgs.waterdata.to_rows` given a helper's DataFrame returned no rows, so a gauge with a century of record
   read as a gauge with none. It now returns the table's rows.
 

@@ -690,6 +690,17 @@ def test_tree_tops_are_the_highest_point_in_a_window_that_grows_with_height(tmp_
     assert abs(x - 476020.5) <= 1 and abs(y - 4430059.5) <= 1
 
 
+def test_a_stray_return_far_above_the_canopy_is_not_a_tree():
+    """Boulder's 2013 flight has cells up to 279 m: birds or noise, which
+    came out as the tallest trees there."""
+    chm, transform = _canopy()
+    chm[10, 60] = 279
+    t = lidar.trees((chm, transform, "EPSG:32613"))
+    assert sorted(t.tops["height_m"].round()) == [8, 15, 20]
+    assert lidar.trees((chm, transform, "EPSG:32613"), max_height=300).tops["height_m"].max() == 279
+    assert lidar.trees((chm, transform, "EPSG:32613"), max_height=12).tops["height_m"].max() <= 12
+
+
 def test_crowns_are_the_canopy_each_top_drains_and_come_as_geojson(tmp_path):
     t = lidar.trees(_canopy(tmp_path))
     tops = t.tops.sort_values("height_m", ascending=False).reset_index(drop=True)
