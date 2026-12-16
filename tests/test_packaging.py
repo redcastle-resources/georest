@@ -148,8 +148,9 @@ class TestNoThirdPartyImports(unittest.TestCase):
     USGS_EXTRA = {"pandas"}
     #: fema.openfema returns DataFrames; fema.nfhl stays stdlib-only.
     FEMA_EXTRA = {"pandas"}
-    #: noaa returns DataFrames, with no Earth Engine path.
-    NOAA_EXTRA = {"pandas"}
+    #: noaa returns DataFrames, with no Earth Engine path; nws reads its
+    #: zones' outlines side by side.
+    NOAA_EXTRA = {"pandas", "concurrent"}
     #: view serves pages from the standard library; IPython is optional.
     #: sources: the interface every output is written against; numpy and
     #: pandas only, so it never needs a raster or service library.
@@ -182,6 +183,10 @@ class TestNoThirdPartyImports(unittest.TestCase):
         # the view server's vector routes answer from georest.vector's tables
         if path.name in ("_vectorroutes.py", "_vectorlayer.py") and "view" in path.parts:
             return self.ALLOWED | self.VIEW_EXTRA | {"shapely", "pandas", "numpy"}
+        # baking reads raster tiles side by side through georest.cog, and
+        # saves photos as WebP; rasterio and Pillow only inside functions
+        if path.name == "_bake.py" and "view" in path.parts:
+            return self.ALLOWED | self.VIEW_EXTRA | {"concurrent", "PIL", "rasterio"}
         # georest.frames turns esri's GeoJSON into DataFrames; it is the one
         # module outside usgs/usfs that may import pandas (inside to_frame).
         if path.name == "frames.py" and path.parent.name == "georest":

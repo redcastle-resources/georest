@@ -82,7 +82,7 @@ from georest.view import Map
 
 gauge_points = gpd.GeoDataFrame(gauges, geometry=gpd.points_from_xy(gauges["lon"], gauges["lat"]), crs=4326)
 Map.addLayer(nfhl.NFHL_URL, {"layers": f"show:{nfhl.ZONE_LAYER}"}, "FEMA flood zones", opacity=0.6)
-Map.addLayer(nws.alerts_geojson(point=(lon, lat)), {"strokeColor": "d62728", "fillOpacity": 0.15}, "Active alerts")
+Map.addLayer(nws.alerts_geojson(point=(lon, lat), shapes=True), {"strokeColor": "d62728", "fillOpacity": 0.15}, "Active alerts")
 Map.addLayer(gauge_points[["lid", "name", "stage", "flood_category", "geometry"]], {
     "classProperty": "flood_category",
     "class_values": ["no_flooding", "action", "minor", "moderate", "major"],
@@ -98,6 +98,6 @@ Map.view()
 - A flood zone is a regulatory map, not a forecast and not a guarantee: always give its effective date
   (`map_dates`), and say when newer maps are pending or preliminary.
 - "No active alerts" and "no gauges flooding" mean nothing is listed right now, not that there is no hazard.
-- An alert issued for forecast zones has no polygon (`has_polygon` False), so the alerts layer can miss some: the
-  table from `nws.alerts` is the complete list.
+- Most alerts are issued for forecast zones, not a polygon: `shapes=True` outlines the zones. The table from
+  `nws.alerts` is the complete list.
 - Everything here is US only. Outside the NWS area `nws` raises `NotCovered`: say the point is outside it.

@@ -20,8 +20,9 @@ Three things the raw API does that this module absorbs:
   in each column's name.
 * **Alerts without polygons.** Many alerts are issued for forecast zones
   and carry no geometry of their own. :func:`alerts` reports
-  ``has_polygon`` and the alert's ``zones`` so a map built from polygons
-  alone does not silently drop them.
+  ``has_polygon`` and the alert's ``zones``, and
+  ``alerts_geojson(shapes=True)`` outlines those zones, so a map of the
+  alerts does not silently drop them.
 * **Stale "latest" observations.** A station's latest reading can be hours
   old, or stamped in the future by a skewed clock. :func:`observations`
   reports each reading's age and drops readings older than
@@ -39,6 +40,7 @@ You may obtain a copy of the License at
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any
 
@@ -47,6 +49,10 @@ from ._http import NOAAError, fetch_json
 
 API_URL = "https://api.weather.gov"
 _GEO = "application/geo+json"
+
+#: Zone outlines read at once, and the most one call reads.
+ZONE_WORKERS = 8
+MAX_ZONES = 800
 
 _ALERT_COLUMNS = ("id", "event", "severity", "urgency", "certainty", "headline",
                   "area", "sender", "onset", "expires", "ends", "zones",
@@ -85,8 +91,71 @@ def _alert_params(point, area, event, severity) -> dict:
     return params
 
 
+#: Outlines read so far, by zone URL: they change about twice a year.
+_OUTLINES: dict[str, list] = {}
+
+
+def _polygons(geometry) -> list:
+    """A GeoJSON geometry's polygons, to about 250 m: a coast's outline
+    comes at a precision that makes a state's alerts tens of megabytes."""
+    g = geometry or {}
+    if g.get("type") == "GeometryCollection":
+        return [p for part in g.get("geometries") or [] for p in _polygons(part)]
+    found = {"Polygon": [g.get("coordinates")], "MultiPolygon": g.get("coordinates")}.get(g.get("type")) or []
+    out = []
+    for polygon in found:
+        rings = []
+        for i, ring in enumerate(polygon or []):
+            kept = []
+            for c in ring:
+                if not kept or abs(c[0] - kept[-1][0]) + abs(c[1] - kept[-1][1]) >= 0.003:
+                    kept.append([round(c[0], 3), round(c[1], 3)])
+            if len(kept) >= 3:
+                rings.append(kept + [kept[0]] if kept[-1] != kept[0] else kept)
+            elif i == 0:
+                break  # an islet smaller than that: its holes go with it
+        if rings:
+            out.append(rings)
+    return out
+
+
+def _outline(url: str) -> list | None:
+    """One zone's polygons, or None when the NWS did not give them."""
+    if url not in _OUTLINES:
+        try:
+            _OUTLINES[url] = _polygons(fetch_json(url, accept=_GEO).get("geometry"))
+        except (NOAAError, ValueError):
+            return None  # asked again next time
+    return _OUTLINES[url]
+
+
+def _with_shapes(fc: dict) -> dict:
+    """``fc`` with each alert that has no polygon outlined by its zones."""
+    features = fc.get("features") or []
+    wanted = list(dict.fromkeys(z for f in features if not f.get("geometry")
+                                for z in (f.get("properties") or {}).get("affectedZones") or []))
+    if len(wanted) > MAX_ZONES:
+        raise ValueError(f"these alerts cover {len(wanted):,} forecast zones, and each outline is a request of its "
+                         f"own (the most is {MAX_ZONES}): ask for one area, event or severity")
+    with ThreadPoolExecutor(ZONE_WORKERS, thread_name_prefix="georest-nws") as pool:
+        outlines = dict(zip(wanted, pool.map(_outline, wanted)))
+    drawn, undrawn = [], []
+    for f in features:
+        if not f.get("geometry"):
+            zones = (f.get("properties") or {}).get("affectedZones") or []
+            polygons = [p for z in zones for p in outlines.get(z) or []]
+            if polygons:
+                f = {**f, "geometry": {"type": "MultiPolygon", "coordinates": polygons}}
+            else:
+                undrawn.append((f.get("properties") or {}).get("id"))
+        drawn.append(f)
+    return {**fc, "features": drawn, "undrawn": undrawn,
+            "zones_missing": [z.rstrip("/").rsplit("/", 1)[-1] for z in wanted if not outlines[z]]}
+
+
 def alerts_geojson(point: tuple[float, float] | None = None, area: str | None = None,
-                   *, event: str | None = None, severity: str | None = None) -> dict:
+                   *, event: str | None = None, severity: str | None = None,
+                   shapes: bool = False) -> dict:
     """Active alerts as the NWS's own GeoJSON FeatureCollection, for mapping.
 
     Args:
@@ -95,25 +164,34 @@ def alerts_geojson(point: tuple[float, float] | None = None, area: str | None = 
             ``point`` nor ``area`` means the whole country.
         event: An event name, e.g. ``"Flood Warning"``.
         severity: ``"Extreme"``, ``"Severe"``, ``"Moderate"``, ``"Minor"``.
+        shapes: Give an alert issued for forecast zones the outlines of those
+            zones (to about 250 m). For a map: most alerts have no polygon of
+            their own, and are left off it without this.
 
     Returns:
         The NWS's FeatureCollection, unchanged. A feature's geometry is
         ``None`` when the alert was issued for forecast zones rather than
         drawn as a polygon; its ``affectedZones`` property lists them, so a
-        map of the polygons alone is not every alert.
+        map of the polygons alone is not every alert. With ``shapes``, those
+        features have a MultiPolygon, and the collection says what is still
+        missing: ``undrawn`` (ids of alerts with no shape) and
+        ``zones_missing`` (zones whose outline could not be read).
 
     Raises:
         NOAAError: If the NWS API refuses the request or cannot be reached.
+        ValueError: With ``shapes``, when the alerts cover more than
+            :data:`MAX_ZONES` zones (the whole country often does).
 
     Example::
 
         from georest.noaa import nws
 
-        fc = nws.alerts_geojson(area="TX")
-        drawn = [f for f in fc["features"] if f["geometry"]]
+        fc = nws.alerts_geojson(area="TX", shapes=True)
+        print(len(fc["features"]), "alerts,", len(fc["undrawn"]), "not on the map")
     """
-    return fetch_json(f"{API_URL}/alerts/active",
-                      _alert_params(point, area, event, severity), accept=_GEO)
+    fc = fetch_json(f"{API_URL}/alerts/active",
+                    _alert_params(point, area, event, severity), accept=_GEO)
+    return _with_shapes(fc) if shapes else fc
 
 
 def alerts(point: tuple[float, float] | None = None, area: str | None = None,

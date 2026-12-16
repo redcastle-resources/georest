@@ -87,6 +87,65 @@ class AlertsTest(unittest.TestCase):
         self.assertIn("has_polygon", df.columns)
 
 
+class AlertShapesTest(unittest.TestCase):
+    """California's 17 alerts of 2026-12-16 were all issued for forecast
+    zones: the map named them in its legend and drew nothing."""
+
+    ZONE = "https://api.weather.gov/zones/forecast/"
+
+    def setUp(self):
+        self.read = []
+        nws._OUTLINES.clear()
+        self.addCleanup(nws._OUTLINES.clear)
+        square = [[0, 0], [0.0001, 0], [1.00004, 0], [1, 1], [0, 1], [0, 0]]
+        islet = [[2, 2], [2.0005, 2], [2.0005, 2.0005], [2, 2]]
+        self.shapes = {
+            "A": {"type": "Polygon", "coordinates": [square]},
+            "B": {"type": "GeometryCollection", "geometries": [
+                {"type": "MultiPolygon", "coordinates": [[square], [islet]]}, {"type": "Point", "coordinates": [0, 0]}]}}
+
+        def fake(url, params=None, timeout=None, accept=None):
+            if url.endswith("/alerts/active"):
+                return {"type": "FeatureCollection", "features": [
+                    {"type": "Feature", "geometry": None, "properties": {"id": i, "affectedZones": [self.ZONE + z for z in zones]}}
+                    for i, zones in (("both", "AB"), ("part", "AX"), ("none", "X"))] + [
+                    {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [square]},
+                     "properties": {"id": "own", "affectedZones": [self.ZONE + "C"]}}]}
+            self.read.append(url[-1])
+            if url[-1] not in self.shapes:
+                raise nws.NOAAError("no", status=503)
+            return {"geometry": self.shapes[url[-1]]}
+        _patch(self, nws, fake)
+
+    def test_zones_outline_the_alerts_that_have_no_polygon(self):
+        fc = nws.alerts_geojson(area="CA", shapes=True)
+        both, part, none, own = fc["features"]
+        ring = [[0, 0], [1.0, 0], [1, 1], [0, 1], [0, 0]]
+        self.assertEqual(both["geometry"], {"type": "MultiPolygon", "coordinates": [[ring], [ring]]})
+        self.assertEqual(part["geometry"]["coordinates"], [[ring]])
+        self.assertEqual(own["geometry"]["type"], "Polygon")
+        self.assertNotIn("C", self.read)
+
+    def test_what_could_not_be_drawn_is_said(self):
+        fc = nws.alerts_geojson(area="CA", shapes=True)
+        self.assertIsNone(fc["features"][2]["geometry"])
+        self.assertEqual((fc["undrawn"], fc["zones_missing"]), (["none"], ["X"]))
+
+    def test_an_outline_is_read_once_and_a_failure_asked_again(self):
+        nws.alerts_geojson(area="CA", shapes=True)
+        nws.alerts_geojson(area="CA", shapes=True)
+        self.assertEqual(sorted(self.read), ["A", "B", "X", "X"])
+
+    def test_too_many_zones_is_refused_before_reading_any(self):
+        with mock.patch.object(nws, "MAX_ZONES", 2), self.assertRaisesRegex(ValueError, "ask for one area"):
+            nws.alerts_geojson(shapes=True)
+        self.assertEqual(self.read, [])
+
+    def test_without_shapes_the_answer_is_the_nws_s_own(self):
+        fc = nws.alerts_geojson(area="CA")
+        self.assertEqual((set(fc), self.read), ({"type", "features"}, []))
+
+
 class ForecastTest(unittest.TestCase):
 
     def setUp(self):

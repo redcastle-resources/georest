@@ -29,6 +29,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Map.addLayer` drew a GeoDataFrame in a projected coordinate system with its meters read as degrees, so it
   was nowhere on the map, and a date column raised `TypeError`. Tables now go on the map in degrees with
   dates as text; one with no coordinate system whose coordinates are not degrees is refused, saying so.
+- `noaa.nws.alerts_geojson(shapes=True)` outlines the forecast zones of alerts that have no polygon (most of them:
+  all 17 in California on 2026-12-16), so they are on the map. `undrawn` and `zones_missing` say what is not.
 - `lidar.trees` counted birds and stray returns as trees (279 m in Boulder). Cells over `max_height` (default
   120 m, just over the tallest tree known) are left out. `lidar.rasters` says which tiles it has read.
 - The skills: an alert is over at `ends` (they showed `expires`, when the message lapses, which for a quarter of

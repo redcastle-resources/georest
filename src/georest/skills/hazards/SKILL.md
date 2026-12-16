@@ -67,7 +67,8 @@ counties = openfema.declarations(number=4332)                              # one
 ```python
 from georest.view import Map
 
-fc = nws.alerts_geojson(area="CO")
+fc = nws.alerts_geojson(area="CO", shapes=True)     # shapes: outline the forecast zones; most alerts have no polygon
+print(len(fc["features"]), "alerts,", len(fc["undrawn"]), "not on the map; zones missing:", fc["zones_missing"])
 Map.addLayer(fc, {"classProperty": "severity", "class_values": ["Extreme", "Severe", "Moderate", "Minor"],
                   "class_palette": ["7f0000", "d62728", "ff9900", "ffd700"], "fillOpacity": 0.3,
                   "hoverFields": ["event", "headline", "ends"]}, "NWS alerts by severity")
@@ -78,8 +79,11 @@ Map.view()
 
 ## Pitfalls
 
-- "No alerts" means the NWS lists none right now, never "no hazard". An alert issued for forecast zones has no
-  polygon (`has_polygon` False): the map misses it, the `alerts` table does not.
+- "No alerts" means the NWS lists none right now, never "no hazard".
+- Most alerts are issued for forecast zones and have no polygon (`has_polygon` False). Without `shapes=True` the map
+  leaves them off, and can be empty while the table lists a dozen. If `undrawn` or `zones_missing` is not empty, say
+  what the map leaves out.
+- `shapes=True` takes one area, or a point. For the whole country add `event=` or `severity=`.
 - No declared disaster means no federal declaration, not that nothing happened.
 - Alerts, forecasts and observations are live: say the time you read them. Past alerts are not kept here; for past
   weather use the `weather` skill (HRRR from 2014, GFS from 2021).
