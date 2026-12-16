@@ -6,6 +6,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- A map with two time lapses shown loads both. Adding the second turns the first off, and when that happened while
+  Earth Engine was still loading the first stopped with an error in the console and showed loading for good.
+
 ## [0.7.1] - 2026-12-17
 
 ### Fixed
