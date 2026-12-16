@@ -327,6 +327,7 @@ def _ramp_legend(viz, gj, name):
         viz["min"] = min(numbers) if numbers else 0
     if viz.get("max") is None:
         viz["max"] = max(numbers) if numbers else 1
+    viz.setdefault("strokeColor", "9e9e9e")  # a feature with no number, as one in no class
     label = lambda x: f"{x:g}" if isinstance(x, (int, float)) else str(x)  # noqa: E731
     viz.setdefault("legend", {"type": "ramp", "title": name, "min": viz["min"], "max": viz["max"],
                               "palette": ["#" + c for c in viz["palette"]],

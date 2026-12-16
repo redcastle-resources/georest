@@ -10,7 +10,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `georest.view._bake.bake` takes `max_bytes` and `max_seconds`, for a page with a size or time limit
   (geeViz's hosted maps): each layer is baked to the deepest zoom that stays within them, every layer's
-  extent first, instead of the page being refused past 25 MB.
+  extent first, instead of the page being refused past 25 MB. With `view`, what the page opens on, a layer much
+  larger than that is baked sharp there first and coarse elsewhere (the viewer enlarges the nearest zoom the
+  page has), and a large vector layer gives its features around the view: a worldwide Zarr store came out sharp
+  to zoom 1, and a GeoParquet file of 10 million buildings was refused. Such a page also keeps four zooms farther
+  out than the one that shows all of a layer, where the layer used to vanish.
 
 ### Changed
 
@@ -20,6 +24,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Features with no number in a layer colored by `colorProperty` are gray, as those in no class are, not the
+  layer's own random color.
 - One dropped connection to an ArcGIS service left its layer off the map: the service's metadata was asked for
   once. The viewer now asks again, up to three times, as it does for tiles. FEMA's flood service drops one connection in
   several.

@@ -88,11 +88,12 @@ def test_a_zoom_heavier_than_predicted_is_left_out_whole(tmp_path, monkeypatch):
     m.addLayer(photo(tmp_path / "p.tif"), dict(RGB), "Photo")
     real = _bake._Tiles.uris
     monkeypatch.setattr(_bake._Tiles, "uris",
-                        lambda self, z, x, y: [u and u * (1 if z == self.zooms[0] else 50) for u in real(self, z, x, y)])
+                        lambda self, z, x, y: [u and u * (1 if z == self.steps[0][0] else 50) for u in real(self, z, x, y)])
     (first,), _ = baked(m, tile_budget=1)
     size = sum(map(len, first["tiles"].values()))
     (b,), _ = baked(m, max_bytes=size * 8)
-    assert b["tiles"].keys() == first["tiles"].keys() and b["maxZoom"] == first["maxZoom"]
+    assert b["maxZoom"] == first["maxZoom"]
+    assert {k for k in b["tiles"] if k.startswith(f"{b['maxZoom']}/")} == first["tiles"].keys()
 
 
 def test_every_layer_gets_its_extent_before_any_goes_deeper(tmp_path):
@@ -101,7 +102,7 @@ def test_every_layer_gets_its_extent_before_any_goes_deeper(tmp_path):
     m.addLayer(photo(tmp_path / "b.tif"), dict(RGB), "Top")
     (below, top), _ = baked(m, max_seconds=0)  # no time for a second zoom
     assert below["tiles"] and top["tiles"]
-    assert {k.split("/")[0] for k in below["tiles"]} == {str(below["maxZoom"])}
+    assert max(int(k.split("/")[0]) for k in below["tiles"]) == below["maxZoom"] == top["maxZoom"]
 
 
 def test_a_layer_that_cannot_fit_at_all_says_so(tmp_path):
@@ -128,3 +129,99 @@ def test_a_folder_bake_keeps_png_files(tmp_path):
     files = list((tmp_path / "map_tiles").rglob("*.png"))
     assert files and all(f.read_bytes()[:4] == b"\x89PNG" for f in files)
     json.dumps(doc)
+
+
+def bounds_of(m):
+    return m._doc["layers"][0]["source"]["bounds"]
+
+
+def at(lon, lat, half):
+    return [lon - half, lat - half, lon + half, lat + half]
+
+
+def zoom_of(key):
+    return int(key.split("/")[0])
+
+
+def test_a_layer_much_larger_than_the_view_is_baked_deep_around_it(tmp_path):
+    """A national raster opened on a city came out sharp to zoom 5, at the
+    cost of the whole country's tiles."""
+    m = mapper()
+    m.addLayer(photo(tmp_path / "p.tif", 4096), dict(RGB), "Photo")
+    w, s, e, n = bounds_of(m)
+    view = at((w + e) / 2, (s + n) / 2, 0.03)
+    (all_of_it,), _ = baked(m, max_bytes=400_000)
+    (b,), doc = baked(m, max_bytes=400_000, view=view)
+    assert b["maxZoom"] > all_of_it["maxZoom"]
+    assert sum(map(len, b["tiles"].values())) <= 400_000
+    whole = [z for z, held in b["zooms"].items() if held is None]
+    assert whole and max(whole) < b["maxZoom"]
+    for z, held in b["zooms"].items():
+        if held:  # every tile over the view is in the page, and no tile outside what it says it holds
+            assert all(held[0] <= x <= held[2] and held[1] <= y <= held[3] for x, y in _bake.tiles_covering(view, z))
+            assert {tuple(map(int, k.split("/")[1:])) for k in b["tiles"] if zoom_of(k) == z} <= {
+                (x, y) for x in range(held[0], held[2] + 1) for y in range(held[1], held[3] + 1)}
+    json.dumps(doc)
+
+
+@pytest.mark.parametrize("where", ["all of it", "elsewhere"])
+def test_a_view_of_the_whole_layer_or_of_none_of_it_changes_nothing(tmp_path, where):
+    m = mapper()
+    m.addLayer(photo(tmp_path / "p.tif"), dict(RGB), "Photo")
+    view = bounds_of(m) if where == "all of it" else at(10, 10, 0.1)
+    (b,), _ = baked(m, tile_budget=60, view=view)
+    (plain,), _ = baked(m, tile_budget=60)
+    assert b == plain and "zooms" not in b
+
+
+def test_all_of_a_slow_layer_is_left_out_before_the_view_is(tmp_path, monkeypatch):
+    import time
+    m = mapper()
+    m.addLayer(photo(tmp_path / "p.tif", 4096), dict(RGB), "Photo")
+    w, s, e, n = bounds_of(m)
+    first = _bake.extent_zoom(bounds_of(m))
+    real = _bake._Tiles.uris
+
+    def slow(self, z, x, y):
+        if z == first:
+            time.sleep(0.4)
+        return real(self, z, x, y)
+    monkeypatch.setattr(_bake._Tiles, "uris", slow)
+    (b,), _ = baked(m, max_seconds=0.5, max_bytes=10**7, view=at((w + e) / 2, (s + n) / 2, 0.02))
+    assert b["tiles"] and None not in b["zooms"].values()
+
+
+def test_the_zooms_farther_out_are_the_same_tiles_smaller(tmp_path):
+    """One step out past the zoom that shows all of it, the layer was gone."""
+    from PIL import Image
+    m = mapper()
+    m.addLayer(classes(tmp_path / "c.tif"), {"autoViz": True}, "Classes")
+    (b,), _ = baked(m, max_bytes=10**7)
+    (plain,), _ = baked(m)
+    first = min(map(zoom_of, plain["tiles"]))
+    assert min(map(zoom_of, b["tiles"])) == first - 4
+    for k, uri in b["tiles"].items():
+        if zoom_of(k) < first:
+            a = np.asarray(Image.open(io.BytesIO(base64.b64decode(uri.split(",", 1)[1]))).convert("RGBA"))
+            assert {tuple(int(v) for v in c) for c in a[a[..., 3] > 0][:, :3]} <= {(0x22, 0x8B, 0x22), (0x1F, 0x78, 0xB4)}
+
+
+def test_a_large_vector_layer_gives_its_features_around_the_view(tmp_path, monkeypatch):
+    gpd = pytest.importorskip("geopandas")
+    from shapely.geometry import Point
+    path = tmp_path / "points.gpkg"
+    gpd.GeoDataFrame({"n": range(400)}, geometry=[Point(-105 + 0.01 * (i % 20), 40 + 0.01 * (i // 20)) for i in range(400)],
+                     crs=4326).to_file(path)
+    m = mapper()
+    m.addLayer(str(path), {"serve": True}, "Points")
+    assert m._doc["layers"][0]["type"] == "vector"  # served a view at a time
+    monkeypatch.setattr(_bake, "VECTOR_WHOLE_MAX", 100)
+    view = [-105.001, 39.999, -104.959, 40.041]
+    doc = _bake.bake(m._doc, inline=True, view=view)
+    src = doc["layers"][0]["source"]
+    assert src["near"] == {"features": len(src["geojson"]["features"]), "of": 400}
+    assert 25 <= len(src["geojson"]["features"]) < 60
+    monkeypatch.setattr(_bake, "VECTOR_VIEW_MAX", 10)
+    with pytest.raises(ValueError, match="where the map opens"):
+        _bake.bake(m._doc, inline=True, view=view)
+    assert "near" not in _bake.bake(m._doc, inline=True)["layers"][0]["source"]

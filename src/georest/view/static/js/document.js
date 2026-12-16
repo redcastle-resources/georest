@@ -1,4 +1,5 @@
 import { templateUrl } from "./engine/tileframes.js";
+import { tileAt } from "./engine/tilequery.js";
 
 // The map document (georest.view._document): a map as plain data, applied
 // through the Map API, so every layer kind the viewer draws works the same
@@ -44,11 +45,47 @@ const withOpacity = (viz, layer) => (typeof layer.opacity === "number" ? { ...vi
 const cogUrl = (base, id) => `${base}/cog/${encodeURIComponent(id)}/{z}/{x}/{y}.png`;
 // A tile an exported page did not bake (it was empty): one transparent pixel.
 export const NO_TILE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+// An exported page's tiles, {"z/x/y": data URI}. b.zooms says which it holds
+// of a layer larger than the view the page opens on: {z: null for all of
+// them, or the tiles [x0, y0, x1, y1]}. A tile it does not hold is drawn as
+// its piece of the nearest zoom out that has it (engine/tiles.js block
+// tiles), and zoomOver(box, z) is the deepest zoom, z at most, held over all
+// of a box [w, s, e, n] (Query and Chart area read that one).
+export function bakedUrl(b) {
+  const held = (c, z) => b.tiles[`${z}/${c.x}/${c.y}`] || NO_TILE;
+  if (!b.zooms) return held;
+  const zooms = Object.keys(b.zooms).map(Number).sort((p, q) => q - p);
+  const has = (z, x, y) => {
+    const r = b.zooms[z];
+    return !r || (x >= r[0] && y >= r[1] && x <= r[2] && y <= r[3]);
+  };
+  const url = (c, z) => {
+    for (const k of zooms) {
+      const f = 2 ** (z - k);
+      const x = Math.floor(c.x / f);
+      const y = Math.floor(c.y / f);
+      if (k > z || !has(k, x, y)) continue;
+      const u = held({ x, y }, k);
+      return k === z || u === NO_TILE ? u : { url: u, block: { size: 256 * f, x: (c.x - x * f) * 256, y: (c.y - y * f) * 256 } };
+    }
+    return NO_TILE;
+  };
+  url.zoomOver = (box, z) => {
+    const over = zooms.filter((k) => {
+      const a = tileAt(box[0], box[3], k, k);
+      const c = tileAt(box[2], box[1], k, k);
+      return has(k, a.x, a.y) && has(k, c.x, c.y);
+    });
+    const at = over.find((k) => k <= z);
+    return at === undefined ? (over.length ? over[over.length - 1] : z) : at;
+  };
+  return url;
+}
 // A COG frame's tiles: baked inline ({"z/x/y": data URI}), baked in a folder
 // (a template), or the view server's.
 function cogFrameUrl(f, base) {
   const b = f.baked;
-  if (b && b.tiles) return (c, z) => b.tiles[`${z}/${c.x}/${c.y}`] || NO_TILE;
+  if (b && b.tiles) return bakedUrl(b);
   if (b && b.url) return String(b.url);
   if (base && f.id) return cogUrl(base, f.id);
   throw new Error("This COG layer's tiles come from georest's view server, which this page cannot reach.");
@@ -58,7 +95,7 @@ const fillTemplate = templateUrl;
 // or the view server's.
 function archiveUrl(src, base) {
   const b = src.baked;
-  if (b && b.tiles) return (c, z) => b.tiles[`${z}/${c.x}/${c.y}`] || NO_TILE;
+  if (b && b.tiles) return bakedUrl(b);
   if (b && b.url) return templateUrl(String(b.url));
   if (base && src.id) return templateUrl(`${base}/pmtiles/${encodeURIComponent(src.id)}/{z}/{x}/{y}`);
   throw new Error("This tile archive's tiles come from georest's view server, which this page cannot reach.");

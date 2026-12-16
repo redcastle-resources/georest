@@ -5,7 +5,9 @@ An exported page has no server to ask for values, so its Query and Chart
 area read tile colors, and say so on the card.
 
 A page with a size or time limit (geeViz's hosted maps) gives ``max_bytes``
-and ``max_seconds``: its layers are then baked as deep as those allow.
+and ``max_seconds``: its layers are then baked as deep as those allow. Given
+the ``view`` it opens on too, a layer much larger than that (a country, the
+globe) is baked deep around the view first, and shallow everywhere else.
 
 Copyright 2026 Ryan Rock and Ian Housman
 
@@ -71,14 +73,33 @@ def _frames(layer):
     return src["frames"]
 
 
+def _around(bounds, view):
+    """The part of ``bounds`` in ``view`` and an eighth of it more on each
+    side, or None when that is about all of it, or none of it."""
+    if not view:
+        return None
+    w, s, e, n = view
+    dx, dy = (e - w) / 8, (n - s) / 8
+    area = [max(w - dx, bounds[0]), max(s - dy, bounds[1]), min(e + dx, bounds[2]), min(n + dy, bounds[3])]
+    if area[0] >= area[2] or area[1] >= area[3] or extent_zoom(area) <= extent_zoom(bounds):
+        return None
+    return area
+
+
 #: The most features a served vector layer may put into a saved page.
 VECTOR_BAKE_MAX = 200000
+#: Past this many, a page that opens on a view gets the features there only,
+VECTOR_WHOLE_MAX = 5000
+#: and at most this many of them.
+VECTOR_VIEW_MAX = 50000
 
 
-def _bake_vector(layer):
+def _bake_vector(layer, view=None):
     """A served vector layer, as the GeoJSON layer it becomes in a saved
     page (which has no server to ask for each view): its features, filtered
-    by its where, with its renderer's legend."""
+    by its where, with its renderer's legend. Of a large layer on a page
+    that opens on a ``view``, the features around it; the layer's source
+    then says so (``near``: how many, of how many)."""
     from .. import vector
     from ._vectorroutes import _REGISTRY
     entry = _REGISTRY.get(layer["source"].get("id"))
@@ -87,11 +108,20 @@ def _bake_vector(layer):
     src = entry["source"]
     esri = (layer.get("viz") or {}).get("esri") or {}
     count = src.info()["count"]
-    if count > VECTOR_BAKE_MAX and not esri.get("where"):
+    count = None if count is None or count < 0 else count  # the format does not say
+    near = None
+    if view and (count is None or count > VECTOR_WHOLE_MAX):
+        w, s, e, n = view
+        dx, dy = (e - w) / 8, (n - s) / 8
+        near = (max(w - dx, -180.0), max(s - dy, -90.0), min(e + dx, 180.0), min(n + dy, 90.0))
+    if count is not None and count > VECTOR_BAKE_MAX and not esri.get("where") and not near:
         raise ValueError(f"{layer['name']} has {count:,} features, more than a saved page holds "
                          f"({VECTOR_BAKE_MAX:,}). Filter it with viz['where'], or save a smaller area "
                          "(georest.vector.read_vector(..., bbox=...)).")
-    df = src.read(where=esri.get("where"))
+    df = src.read(bbox=near, where=esri.get("where"))
+    if near and len(df) > VECTOR_VIEW_MAX:
+        raise ValueError(f"{layer['name']}: {len(df):,} features where the map opens, more than a saved page holds "
+                         f"({VECTOR_VIEW_MAX:,}). Open closer in, or filter it with viz['where'].")
     if len(df) > VECTOR_BAKE_MAX:
         raise ValueError(f"{layer['name']}: {len(df):,} features pass its where, more than a saved page holds "
                          f"({VECTOR_BAKE_MAX:,}).")
@@ -112,8 +142,11 @@ def _bake_vector(layer):
                     "palette": ["".join(f"{c:02x}" for c in b["symbol"]["color"][:3]) for b in breaks]})
         viz["legend"] = {"type": "ramp", "title": layer["name"], "min": viz["min"], "max": viz["max"],
                          "palette": ["#" + c for c in viz["palette"]], "labels": [f"{viz['min']:g}", f"{viz['max']:g}"]}
+        viz.setdefault("strokeColor", "9e9e9e")  # a feature with no number
     layer["type"] = "geojson"
     layer["source"] = {"geojson": vector._geojson(df)}
+    if near:
+        layer["source"]["near"] = {"features": len(df), "of": count}
     layer["viz"] = viz
     print(f"Saved {len(df):,} features of {layer['name']} in the page.", flush=True)
 
@@ -135,12 +168,12 @@ class _Tiles:
     """One raster layer's tiles on their way into a page: how to read them
     (``read(z, x, y)``: bytes or None for each frame), and those kept."""
 
-    def __init__(self, layer, zooms):
-        self.layer, self.zooms = layer, zooms
+    def __init__(self, layer, steps):
+        self.layer, self.steps = layer, steps  # [(zoom, area, or None for all of it)]
         self.bounds = layer["source"]["bounds"]
         self.archive = layer.get("type") == "tilearchive"
-        self.done = []          # zooms baked
-        self.per_tile = (0, 0)  # (bytes, seconds) of a tile position at the last zoom baked
+        self.done = []          # steps baked
+        self.per_tile = {}      # {whether around the view: (bytes, seconds) of a tile position, last zoom baked}
         if self.archive:
             from ._archives import REGISTRY
             entry = REGISTRY.get(layer["source"].get("id"))
@@ -180,6 +213,53 @@ class _Tiles:
                 out.append(f"data:{self.media};base64," + base64.b64encode(data).decode("ascii"))
         return out
 
+    def holds(self) -> dict:
+        """{zoom: the tiles baked at it, [x0, y0, x1, y1], or None for all of them}"""
+        out = {}
+        for z, area in sorted(self.done, key=lambda step: step[1] is None):
+            xs, ys = zip(*tiles_covering(area or self.bounds, z))
+            out[z] = None if area is None else [min(xs), min(ys), max(xs), max(ys)]
+        return out
+
+    def weight(self) -> int:
+        return sum(len(uri) for tiles in self.tiles for uri in tiles.values())
+
+    def shrink(self, room, levels=4) -> dict:
+        """Up to ``levels`` zooms farther out than the shallowest baked, from
+        its tiles at half size each time, while they fit in ``room`` bytes: a
+        page is zoomed out of, and the layer was gone one step past the zoom
+        that shows all of it. What they hold, as ``holds`` says it."""
+        from PIL import Image
+        first = min(z for z, _ in self.done)
+        whole = any(area is None for _, area in self.done)
+        outer = {}
+        for z in range(first - 1, max(first - levels, 0) - 1, -1):
+            made = [{} for _ in self.tiles]
+            for fi, photo in enumerate(self.photo):
+                parents = {}
+                for key, uri in self.tiles[fi].items():
+                    cz, x, y = map(int, key.split("/"))
+                    if cz == z + 1:
+                        parents.setdefault((x // 2, y // 2), []).append((x % 2, y % 2, uri))
+                for (x, y), children in parents.items():
+                    tile = Image.new("RGBA", (256, 256))
+                    for cx, cy, uri in children:
+                        child = Image.open(io.BytesIO(base64.b64decode(uri.split(",", 1)[1]))).convert("RGBA")
+                        # a class or a value is an exact color: never blended with its neighbor's
+                        tile.paste(child.resize((128, 128), Image.BOX if photo else Image.NEAREST), (cx * 128, cy * 128))
+                    png = io.BytesIO()
+                    tile.save(png, "PNG")
+                    made[fi][f"{z}/{x}/{y}"] = (
+                        _photo_uri(png.getvalue()) if photo
+                        else "data:image/png;base64," + base64.b64encode(png.getvalue()).decode("ascii"))
+            room -= sum(len(uri) for tiles in made for uri in tiles.values())
+            if room < 0:
+                break
+            for tiles, more in zip(self.tiles, made):
+                tiles.update(more)
+            outer[z] = None if whole else [0, 0, 2 ** z - 1, 2 ** z - 1]
+        return outer
+
     def write(self, folder, z, x, y):
         for fi, data in enumerate(self.read(z, x, y)):
             if data is None:
@@ -209,12 +289,29 @@ def _inline_too_big():
                       "tile_budget.")
 
 
-def _plan_zooms(layers, tile_budget) -> dict:
-    """{id(layer): [zooms]} for the raster layers (COGs and tile archives):
-    each gets its extent zoom, then the budget goes a zoom at a time to
-    every layer, from the top of the map (the layer added last, the one it
-    shows) down, while each next zoom fits."""
-    plans, steps, used = {}, [], 0
+def _steps(bounds, low, top, view):
+    """The zooms to bake of a layer, in order: [(zoom, area, or None for all
+    of it)]. Its extent zoom, then each deeper one; of a layer much larger
+    than the view, the view first, to about the zoom it is seen at (two past
+    the one that fits it in four tiles), then the layer's extent zoom, then
+    the other zooms around the view, then deeper ones of all of it."""
+    first = min(max(extent_zoom(bounds), low), top)
+    whole = [(z, None) for z in range(first, top + 1)]
+    area = _around(bounds, view)
+    near = min(max(extent_zoom(area), low), top) if area else first
+    if area is None or (near == first and len(tiles_covering(bounds, first)) <= 4):
+        return whole
+    seen = min(near + 2, top)
+    return ([(z, area) for z in range(near, seen + 1)] + [(first, None)]
+            + [(z, area) for z in [*range(first + 1, near), *range(seen + 1, top + 1)]] + whole[1:])
+
+
+def _plan_zooms(layers, tile_budget, view=None) -> dict:
+    """{id(layer): [(zoom, area or None)]} for the raster layers (COGs and
+    tile archives): each gets its extent zoom (see ``_steps``), then the
+    budget goes a zoom at a time to every layer, from the top of the map (the
+    layer added last, the one it shows) down, while each next zoom fits."""
+    plans, growing, used = {}, [], 0
     for layer in layers:
         archive = layer.get("type") == "tilearchive"
         if not (archive or str(layer.get("type", "")).startswith("cog")):
@@ -226,8 +323,10 @@ def _plan_zooms(layers, tile_budget) -> dict:
         wind_top = (layer.get("viz") or {}).get("windMaxTileZoom")
         if wind_top is not None:
             top = min(top, int(wind_top))
-        z0 = min(max(extent_zoom(bounds), int(layer["source"].get("minZoom", 0))), top)
-        n0 = len(tiles_covering(bounds, z0)) * nframes
+        # particles read whole u/v tiles, not a piece of one farther out
+        steps = _steps(bounds, int(layer["source"].get("minZoom", 0)), top, view if wind_top is None else None)
+        z0, area0 = steps[0]
+        n0 = len(tiles_covering(area0 or bounds, z0)) * nframes
         if archive and used + n0 > tile_budget:
             # an archive that starts deep (imagery from zoom 12) can need
             # hundreds of tiles at its first zoom: left served, not baked
@@ -235,28 +334,33 @@ def _plan_zooms(layers, tile_budget) -> dict:
             print(f"{layer['name']} is not baked: its shallowest zoom ({z0}) needs {n0:,} tiles, more than the "
                   f"budget of {tile_budget:,} leaves; the page draws it only while the view server runs.", flush=True)
             continue
-        plans[id(layer)] = [z0]
+        plans[id(layer)] = [steps[0]]
         used += n0
-        steps.append((layer, bounds, top, nframes))
-    growing = list(reversed(steps))
+        growing.append((layer, bounds, steps[1:], nframes))
+    growing.reverse()
     while growing:
         still = []
-        for layer, bounds, top, nframes in growing:
-            zooms = plans[id(layer)]
-            z = zooms[-1] + 1
-            n = len(tiles_covering(bounds, z)) * nframes if z <= top else None
-            if n is not None and used + n <= tile_budget:
-                zooms.append(z)
-                used += n
-                still.append((layer, bounds, top, nframes))
+        for layer, bounds, steps, nframes in growing:
+            while steps:
+                (z, area), steps = steps[0], steps[1:]
+                n = len(tiles_covering(area or bounds, z)) * nframes
+                if used + n <= tile_budget:
+                    plans[id(layer)].append((z, area))
+                    used += n
+                    break
+                # too many, and so are the deeper ones like it
+                steps = [step for step in steps if (step[1] is None) != (area is None)]
+            if steps:
+                still.append((layer, bounds, steps, nframes))
         growing = still
     return plans
 
 
 def _bake_rasters(work, folder, max_bytes, max_seconds):
-    """Read every layer's planned zooms: its extent zoom first, then a zoom
-    at a time for every layer from the top of the map down. With ``max_bytes``
-    or ``max_seconds`` a layer stops before the zoom that would pass one."""
+    """Read every layer's planned zooms: its first (see ``_steps``), then a
+    zoom at a time for every layer from the top of the map down. With
+    ``max_bytes`` or ``max_seconds`` a layer stops before the zoom that would
+    pass one."""
     from rasterio.errors import NotGeoreferencedWarning
     # PNGs written side by side can warn about each other's in-memory dataset
     # (see cog._source._RASTERIZE_LOCK); warning filters are the process's, so
@@ -272,50 +376,66 @@ def _bake_rasters(work, folder, max_bytes, max_seconds):
 
 def _bake_zooms(pool, work, folder, max_bytes, max_seconds):
     size, start = 0, time.monotonic()
-    rounds = [[(w, w.zooms[0]) for w in work]]
-    for i in range(1, max((len(w.zooms) for w in work), default=0)):
-        rounds.append([(w, w.zooms[i]) for w in reversed(work) if i < len(w.zooms)])
-    stopped = set()
+    rounds = [[(w, *w.steps[0]) for w in work]]
+    for i in range(1, max((len(w.steps) for w in work), default=0)):
+        rounds.append([(w, *w.steps[i]) for w in reversed(work) if i < len(w.steps)])
+    stopped = set()  # (layer, whether around the view): no deeper
     for i, steps in enumerate(rounds):
-        for w, z in steps:
-            if id(w) in stopped:
+        for w, z, area in steps:
+            kind = (id(w), area is not None)
+            if kind in stopped:
                 continue
-            positions = tiles_covering(w.bounds, z)
+            positions = tiles_covering(area or w.bounds, z)
+            read = w.tiles[0] if not folder else {}
+            positions = [p for p in positions if f"{z}/{p[0]}/{p[1]}" not in read]  # not again, around the view
             began = time.monotonic()
+            # all of a layer, after the part around the view: not timed yet
+            untimed = i > 0 and area is None and False not in w.per_tile
             if i:
-                tile_bytes, tile_seconds = w.per_tile
+                tile_bytes, tile_seconds = w.per_tile.get(kind[1]) or (w.per_tile[True][0], 0)
                 if ((max_bytes is not None and size + len(positions) * tile_bytes > max_bytes)
                         or (max_seconds is not None
                             and began - start + len(positions) * tile_seconds > max_seconds)):
-                    stopped.add(id(w))
+                    stopped.add(kind)
                     continue
             grew, kept = 0, [{} for _ in w.tiles]
             if folder:
                 for _ in _each(pool, w, lambda x, y, w=w, z=z: w.write(folder, z, x, y), positions):
                     pass
             else:
-                for (x, y), uris in _each(pool, w, lambda x, y, w=w, z=z: w.uris(z, x, y), positions):
+                late = False
+                for n, ((x, y), uris) in enumerate(_each(pool, w, lambda x, y, w=w, z=z: w.uris(z, x, y), positions), 1):
                     for fi, uri in enumerate(uris):
                         if uri is not None:
                             kept[fi][f"{z}/{x}/{y}"] = uri
                             grew += len(uri)
                     if max_bytes is None and size + grew > INLINE_MAX_BYTES:
                         raise _inline_too_big()
+                    now = time.monotonic()
+                    if untimed and max_seconds is not None and n == 1 and (
+                            now - start + (now - began) * (len(positions) - 1) > max_seconds):
+                        late = True
+                        break
+                if late:
+                    stopped.add(kind)
+                    continue
                 if max_bytes is not None and size + grew > max_bytes:
                     if not i:
                         raise ValueError(f"{w.layer['name']}: its tiles at zoom {z}, which shows all of it, pass "
                                          f"the {max_bytes:,} bytes the page has left for them. Map a smaller "
                                          "area, or fewer layers or frames.")
-                    stopped.add(id(w))  # heavier than its last zoom said: without this zoom
+                    stopped.add(kind)  # heavier than its last zoom said: without this zoom
                     continue
             for fi, tiles in enumerate(kept):
                 w.tiles[fi].update(tiles)
             size += grew
-            w.done.append(z)
-            w.per_tile = (grew / len(positions), (time.monotonic() - began) / len(positions))
+            w.done.append((z, area))
+            if positions:
+                w.per_tile[kind[1]] = (grew / len(positions), (time.monotonic() - began) / len(positions))
 
 
-def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET, max_bytes=None, max_seconds=None) -> dict:
+def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET, max_bytes=None, max_seconds=None,
+         view=None) -> dict:
     """A copy of ``doc`` whose COG layers carry baked tiles: written under
     ``<stem>_tiles/`` beside ``filename``, or inline (``inline=True`` or no
     filename). A raster tile archive's (PMTiles, MBTiles) tiles are copied
@@ -327,32 +447,48 @@ def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET, max_byte
     of served vector layers, which come first) and ``max_seconds`` stop the
     layers at the deepest zoom that stays within them, where an inline page
     without ``max_bytes`` is refused past 25 MB. Every layer gets the zoom
-    that shows all of it, whatever the time that takes."""
+    that shows all of it, whatever the time that takes.
+
+    ``view`` (w, s, e, n) is what an inline page opens on. Of a layer much
+    larger than that, the zooms around it come first, and then whatever else
+    of the layer the limits allow: ``baked["zooms"]`` says what the page
+    holds at each zoom, None for all of it or the tiles [x0, y0, x1, y1], and
+    the viewer enlarges the nearest zoom it has. Of a large vector layer, the
+    page gets the features around the view (``source["near"]``)."""
     doc = copy.deepcopy(doc)
     inline = inline or not filename
+    view = view if inline else None
     folder = None
     if not inline:
         stem = os.path.splitext(os.path.basename(filename))[0]
         folder = (os.path.join(os.path.dirname(os.path.abspath(filename)), f"{stem}_tiles"), f"{stem}_tiles")
-    plans = _plan_zooms(doc["layers"], tile_budget)
+    plans = _plan_zooms(doc["layers"], tile_budget, view)
     work = []
     for layer in doc["layers"]:
         if layer.get("type") == "vector":
-            _bake_vector(layer)
+            _bake_vector(layer, view)
             if max_bytes is not None:
                 max_bytes = max(0, max_bytes - len(json.dumps(layer["source"])))
         elif plans.get(id(layer)):  # empty: past the budget at its first zoom (see _plan_zooms)
             work.append(_Tiles(layer, plans[id(layer)]))
     _bake_rasters(work, folder and folder[0], max_bytes, max_seconds)
+    room = None if max_bytes is None or folder else max_bytes - sum(w.weight() for w in work)
     for w in work:
-        layer, top = w.layer, w.done[-1]
+        layer, top = w.layer, max(z for z, _ in w.done)
+        holds = w.holds()
+        if room is not None:
+            held = w.weight()
+            holds.update(w.shrink(room))
+            room -= w.weight() - held
+        part = {"zooms": holds} if any(holds.values()) else {}
         if w.archive:
             if folder:
                 baked = {"url": f"{folder[1]}/{layer['id']}/{{z}}/{{x}}/{{y}}.{w.ext}", "maxZoom": top}
             else:
-                baked = {"tiles": w.tiles[0], "maxZoom": top}
+                baked = {"tiles": w.tiles[0], "maxZoom": top, **part}
             layer["source"] = {"bounds": w.bounds, "baked": baked, "maxZoom": top,
-                               "minZoom": layer["source"].get("minZoom", 0), "format": layer["source"].get("format")}
+                               "minZoom": min(layer["source"].get("minZoom", 0), *holds),
+                               "format": layer["source"].get("format")}
         else:
             # past the zoom baked the particles would find no u/v tiles: they
             # ask for the deepest baked, scaled up
@@ -363,8 +499,13 @@ def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET, max_byte
                 if folder:
                     frame["baked"] = {"url": f"{folder[1]}/{layer['id']}/{fi}/{{z}}/{{x}}/{{y}}.png", "maxZoom": top}
                 else:
-                    frame["baked"] = {"tiles": w.tiles[fi], "maxZoom": top}
-        count = len(w.tiles) * sum(len(tiles_covering(w.bounds, z)) for z in w.done)
-        print(f"Baked zooms {w.done[0]}-{top} for {layer['name']} ({count} tiles).", flush=True)
+                    frame["baked"] = {"tiles": w.tiles[fi], "maxZoom": top, **part}
+        near = {z: area for z, area in w.done if area is not None}
+        whole = [z for z, area in w.done if area is None]
+        count = len(w.tiles) * sum(len(tiles_covering(near[z] if z not in whole else w.bounds, z)) for z in {*near, *whole})
+        said = [f"zooms {min(whole)}-{max(whole)}"] if whole else []
+        if near and max(near) > max(whole, default=-1):
+            said.append(f"zooms {min(near)}-{max(near)} around where the map opens")
+        print(f"Baked {' and '.join(said)} for {layer['name']} ({count} tiles).", flush=True)
     doc["cog"] = {"base": None}
     return doc
