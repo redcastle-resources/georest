@@ -65,6 +65,7 @@ from georest.noaa import nws
 
 alerts = nws.alerts(point=(lon, lat))                             # every row is in effect at the point
 floods = alerts[alerts["event"].str.contains("Flood|Surge", case=False)]
+floods[["event", "headline", "onset", "ends"]]                    # over at `ends`; `expires` is only the message's
 history = openfema.disasters(fips="48201", incident_type="Flood", since="2000-01-01")   # one row per disaster
 history[["declaration_string", "title", "declaration_date", "incident_begin"]]
 ```
@@ -86,13 +87,14 @@ Map.addLayer(gauge_points[["lid", "name", "stage", "flood_category", "geometry"]
     "classProperty": "flood_category",
     "class_values": ["no_flooding", "action", "minor", "moderate", "major"],
     "class_palette": ["2b83ba", "ffff00", "ff9900", "ff0000", "cc33ff"]}, "River gauges by flood category")
-Map.centerObject(list(box))
+Map.setCenter(lon, lat, 14)      # FEMA draws its zones from zoom 14 in, and nothing farther out
 Map.turnOnInspector()
 Map.view()
 ```
 
 ## Pitfalls
 
+- The zones show from zoom 14 in. For a map of a wider area, say that they appear on zooming in.
 - A flood zone is a regulatory map, not a forecast and not a guarantee: always give its effective date
   (`map_dates`), and say when newer maps are pending or preliminary.
 - "No active alerts" and "no gauges flooding" mean nothing is listed right now, not that there is no hazard.

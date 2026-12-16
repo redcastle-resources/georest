@@ -14,12 +14,15 @@ GFS) for an area, a past date or a time lapse: load `weather`.
 from georest.noaa import nws
 
 alerts = nws.alerts(point=(-95.37, 29.76))          # or area="TX" (a state or marine area); neither: nationwide
-alerts[["event", "severity", "urgency", "headline", "onset", "expires", "has_polygon"]]
+alerts[["event", "severity", "urgency", "headline", "onset", "ends", "has_polygon"]]
 red_flags = nws.alerts(area="CO", event="Red Flag Warning")
 severe = nws.alerts(area="OK", severity="Severe")   # "Extreme", "Severe", "Moderate", "Minor"
 ```
 
 With `point`, every row is in effect at that point, whatever its `area` text lists.
+
+Say when an alert is over from `ends`, never from `expires`: `expires` is when the NWS's message lapses (it is
+reissued before then), and is often before the event even starts. `ends` missing: no end time is given.
 
 ## The forecast and conditions now at a place
 
@@ -67,7 +70,7 @@ from georest.view import Map
 fc = nws.alerts_geojson(area="CO")
 Map.addLayer(fc, {"classProperty": "severity", "class_values": ["Extreme", "Severe", "Moderate", "Minor"],
                   "class_palette": ["7f0000", "d62728", "ff9900", "ffd700"], "fillOpacity": 0.3,
-                  "hoverFields": ["event", "headline", "expires"]}, "NWS alerts by severity")
+                  "hoverFields": ["event", "headline", "ends"]}, "NWS alerts by severity")
 Map.centerObject([-109.1, 36.9, -101.9, 41.1])
 Map.turnOnInspector()
 Map.view()

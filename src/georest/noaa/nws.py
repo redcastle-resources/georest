@@ -133,14 +133,16 @@ def alerts(point: tuple[float, float] | None = None, area: str | None = None,
         A DataFrame with ``event``, ``severity``, ``urgency``,
         ``certainty``, ``headline``, ``area`` (the NWS's own text),
         ``sender``, ``onset``, ``expires``, ``ends``, ``zones`` (forecast
-        zone ids) and ``has_polygon``. No rows means the NWS lists no
+        zone ids) and ``has_polygon``. ``ends`` is when the event is over
+        (missing when the NWS gives no end); ``expires`` is only when this
+        message lapses, often before ``onset``. No rows means the NWS lists no
         active alert there right now - not that there is no hazard.
 
     Example::
 
         from georest.noaa import nws
 
-        nws.alerts(point=(-95.37, 29.76))[["event", "severity", "expires"]]
+        nws.alerts(point=(-95.37, 29.76))[["event", "severity", "ends"]]
     """
     fc = alerts_geojson(point, area, event=event, severity=severity)
     rows = []

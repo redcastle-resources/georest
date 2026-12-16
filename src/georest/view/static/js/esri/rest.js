@@ -16,7 +16,7 @@ const CROSS_SITE = "This service did not answer, or does not allow requests from
 // Waits (ms) before asking again when no answer came at all. FEMA's flood
 // service drops one connection in several; a layer's metadata is asked once,
 // so one drop left the layer off the map with the service working.
-export const RETRY_MS = [400, 1200];
+export const RETRY_MS = [400, 1200, 3000];
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function again(send, delays) {
   for (let i = 0; ; i++) {
