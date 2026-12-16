@@ -290,3 +290,25 @@ def test_a_first_zoom_around_the_view_too_heavy_is_one_less(tmp_path):
     assert sum(map(len, less["tiles"].values())) <= limit
     with pytest.raises(ValueError, match="Temperature.*smaller area"):
         baked(m, view=UNITED_STATES, max_bytes=100)
+
+
+def test_a_heavy_vector_layer_leaves_out_its_heaviest_fields(tmp_path):
+    """Riyadh's roads carried each shape again as text, and lists of ids:
+    three quarters of a page that was refused as too large."""
+    gpd = pytest.importorskip("geopandas")
+    from shapely.geometry import LineString
+    path = tmp_path / "roads.gpkg"
+    lines = [LineString([(46 + i / 1e3, 24.123456789), (46.0001234567 + i / 1e3, 24.2)]) for i in range(300)]
+    gpd.GeoDataFrame({"road": [f"class {i % 3}" for i in range(300)], "speed": range(300),
+                      "wkt": [g.wkt * 5 for g in lines], "ids": ["8f5355d22d690ac" * 20] * 300},
+                     geometry=lines, crs=4326).to_file(path)
+    m = mapper()
+    m.addLayer(str(path), {"serve": True, "colorProperty": "speed", "min": 0, "max": 300,
+                           "palette": ["ffffff", "000000"], "outFields": ["ids"]}, "Roads")
+    plain = _bake.bake(m._doc, inline=True)["layers"][0]["source"]
+    assert "without" not in plain and set(plain["geojson"]["features"][0]["properties"]) >= {"road", "wkt", "ids"}
+    assert plain["geojson"]["features"][0]["geometry"]["coordinates"][0] == [46.0, 24.1234568]  # to a centimeter
+    src = _bake.bake(m._doc, inline=True, max_bytes=200_000)["layers"][0]["source"]
+    assert src["without"] == ["wkt"]  # not "ids", which is heavier still than the rest but was asked for
+    kept = src["geojson"]["features"][0]["properties"]
+    assert {"road", "speed", "ids"} <= set(kept) and "wkt" not in kept

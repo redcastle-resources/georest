@@ -18,6 +18,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A vector layer too heavy for the page's `max_bytes` leaves out its heaviest fields (`source["without"]`), never one
+  its viz names, and coordinates go in to a centimeter: Riyadh's roads carried each shape again as text.
 - A layer's tiles are baked into a page eight at a time (a time lapse's still one by one, for the chunk
   cache), and a three band picture's inline tiles are WebP (about a seventh of their PNG): a Sentinel-2 scene inline to zoom 11 is 1.9 MB rather than 14 MB, and to zoom 12 is
   7.2 MB where it was refused. Classes, ramps and wind, whose exact colors the page reads values from, are lossless

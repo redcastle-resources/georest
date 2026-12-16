@@ -96,12 +96,47 @@ VECTOR_WHOLE_MAX = 5000
 VECTOR_VIEW_MAX = 50000
 
 
-def _bake_vector(layer, view=None):
+def _strings(value) -> set:
+    """Every text in a nested dict or list."""
+    if isinstance(value, str):
+        return {value, *value.split(",")}
+    if isinstance(value, dict):
+        value = list(value.values())
+    return set().union(*map(_strings, value)) if isinstance(value, (list, tuple)) else set()
+
+
+def _lighter(geojson, keep, most) -> list:
+    """Take fields out of ``geojson``'s features, the heaviest first, until
+    it is under ``most`` bytes; never one in ``keep``. The fields taken out.
+    A file made for analysis can carry a copy of each shape as text and
+    lists of ids, several times the weight of the shapes themselves."""
+    feats = geojson["features"]
+    size = len(json.dumps(geojson))
+    if size <= most:
+        return []
+    weight = {}
+    for f in feats:
+        for k, v in (f.get("properties") or {}).items():
+            weight[k] = weight.get(k, 0) + len(json.dumps(k)) + len(json.dumps(v)) + 4
+    out = []
+    for k in sorted((k for k in weight if k not in keep), key=weight.get, reverse=True):
+        for f in feats:
+            (f.get("properties") or {}).pop(k, None)
+        out.append(k)
+        size -= weight[k]
+        if size <= most:
+            break
+    return out
+
+
+def _bake_vector(layer, view=None, most=None):
     """A served vector layer, as the GeoJSON layer it becomes in a saved
     page (which has no server to ask for each view): its features, filtered
     by its where, with its renderer's legend. Of a large layer on a page
     that opens on a ``view``, the features around it; the layer's source
-    then says so (``near``: how many, of how many)."""
+    then says so (``near``: how many, of how many). Where they weigh more
+    than ``most`` bytes, its heaviest fields are left out (``source["without"]``
+    names them), except those its viz names."""
     from .. import vector
     from ._vectorroutes import _REGISTRY
     entry = _REGISTRY.get(layer["source"].get("id"))
@@ -146,7 +181,17 @@ def _bake_vector(layer, view=None):
                          "palette": ["#" + c for c in viz["palette"]], "labels": [f"{viz['min']:g}", f"{viz['max']:g}"]}
         viz.setdefault("strokeColor", "9e9e9e")  # a feature with no number
     layer["type"] = "geojson"
+    if len(df):
+        import numpy as np
+        import shapely
+        # a centimeter: the digits past it were a third of a shape's weight
+        df = df.set_geometry(shapely.transform(df.geometry.values, lambda xy: np.round(xy, 7)), crs=df.crs)
     layer["source"] = {"geojson": vector._geojson(df)}
+    if most is not None:
+        # every field the layer's viz names: colored by, shown on hover, asked for
+        without = _lighter(layer["source"]["geojson"], _strings([viz, esri]), most)
+        if without:
+            layer["source"]["without"] = without
     if near:
         layer["source"]["near"] = {"features": len(df), "of": count}
     layer["viz"] = viz
@@ -511,7 +556,8 @@ def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET, max_byte
     work = []
     for layer in doc["layers"]:
         if layer.get("type") == "vector":
-            _bake_vector(layer, view)
+            # a third of the room is kept for pictures, when there are any
+            _bake_vector(layer, view, max_bytes and int(max_bytes * (2 / 3 if any(plans.values()) else 1)))
             if max_bytes is not None:
                 max_bytes = max(0, max_bytes - len(json.dumps(layer["source"])))
         elif plans.get(id(layer)):  # empty: past the budget at its first zoom (see _plan_zooms)
