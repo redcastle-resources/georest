@@ -445,8 +445,27 @@ def _missing(v) -> bool:
         return True
 
 
+def _frame_features(df):
+    """A GeoDataFrame (or GeoSeries) as GeoJSON, in degrees whatever its
+    coordinate system, with dates as text. Its own ``__geo_interface__``
+    keeps its coordinates, which in meters draw nowhere on the map, and
+    dates JSON does not take."""
+    from ..vector import _geojson
+    if not hasattr(df, "columns"):
+        df = df.to_frame("geometry").set_geometry("geometry")
+    if df.crs is None:
+        w, s, e, n = df.total_bounds
+        if w < -360 or e > 360 or s < -90 or n > 90:
+            raise ValueError("This table has no coordinate system and its coordinates are not degrees: name the one "
+                             "it is in, for example gdf.set_crs(5070).")
+        df = df.set_crs(4326)
+    return _geojson(df)
+
+
 def _features(obj):
     """GeoJSON for what addLayer takes, or None."""
+    if hasattr(obj, "to_crs") and hasattr(obj, "total_bounds"):
+        return _frame_features(obj)
     if hasattr(obj, "__geo_interface__"):
         return copy.deepcopy(obj.__geo_interface__)
     if isinstance(obj, dict) and obj.get("type"):

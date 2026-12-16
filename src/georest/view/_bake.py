@@ -33,7 +33,7 @@ from concurrent.futures import ThreadPoolExecutor
 COG_TILE_BUDGET = 4000
 #: The largest inline page (tiles as data URIs), in bytes.
 INLINE_MAX_BYTES = 25 * 1024 * 1024
-#: Tiles read at once while baking (a tile from a remote COG is mostly waiting).
+#: Tiles of one picture read at once while baking (a remote COG's are mostly waiting).
 BAKE_WORKERS = 8
 #: WebP quality of an inline photo's tiles (a three band layer).
 PHOTO_QUALITY = 85
@@ -191,10 +191,14 @@ class _Tiles:
                 f.write(data)
 
 
-def _each(pool, job, positions):
-    """``job(x, y)`` over tile positions, in order: the first alone, so the
-    others find the file's header and chunks already read."""
-    if positions:
+def _each(pool, tiles, job, positions):
+    """``job(x, y)`` over tile positions, in order: of one picture, several at
+    once (the first alone, so the others find the file's header read); of a
+    time lapse, one after another, since tiles read together need more chunks
+    than the chunk cache holds (see ``_Tiles.read``)."""
+    if len(tiles.photo) > 1:
+        yield from ((p, job(*p)) for p in positions)
+    elif positions:
         yield positions[0], job(*positions[0])
         yield from zip(positions[1:], pool.map(lambda p: job(*p), positions[1:]))
 
@@ -287,10 +291,10 @@ def _bake_zooms(pool, work, folder, max_bytes, max_seconds):
                     continue
             grew, kept = 0, [{} for _ in w.tiles]
             if folder:
-                for _ in _each(pool, lambda x, y, w=w, z=z: w.write(folder, z, x, y), positions):
+                for _ in _each(pool, w, lambda x, y, w=w, z=z: w.write(folder, z, x, y), positions):
                     pass
             else:
-                for (x, y), uris in _each(pool, lambda x, y, w=w, z=z: w.uris(z, x, y), positions):
+                for (x, y), uris in _each(pool, w, lambda x, y, w=w, z=z: w.uris(z, x, y), positions):
                     for fi, uri in enumerate(uris):
                         if uri is not None:
                             kept[fi][f"{z}/{x}/{y}"] = uri

@@ -14,12 +14,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Tiles baked into a page are read eight at a time, and a three band picture's inline tiles are WebP (about a
-  seventh of their PNG): a Sentinel-2 scene inline to zoom 11 is 1.9 MB rather than 14 MB, and to zoom 12 is
+- A layer's tiles are baked into a page eight at a time (a time lapse's still one by one, for the chunk
+  cache), and a three band picture's inline tiles are WebP (about a seventh of their PNG): a Sentinel-2 scene inline to zoom 11 is 1.9 MB rather than 14 MB, and to zoom 12 is
   7.2 MB where it was refused. Classes, ramps and wind stay PNG, whose exact colors the page reads values from.
 
 ### Fixed
 
+- `Map.addLayer` drew a GeoDataFrame in a projected coordinate system with its meters read as degrees, so it
+  was nowhere on the map, and a date column raised `TypeError`. Tables now go on the map in degrees with
+  dates as text; one with no coordinate system whose coordinates are not degrees is refused, saying so.
 - `usgs.waterdata.to_rows` given a helper's DataFrame returned no rows, so a gauge with a century of record
   read as a gauge with none. It now returns the table's rows.
 
