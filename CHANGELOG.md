@@ -20,7 +20,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A layer's tiles are baked into a page eight at a time (a time lapse's still one by one, for the chunk
   cache), and a three band picture's inline tiles are WebP (about a seventh of their PNG): a Sentinel-2 scene inline to zoom 11 is 1.9 MB rather than 14 MB, and to zoom 12 is
-  7.2 MB where it was refused. Classes, ramps and wind stay PNG, whose exact colors the page reads values from.
+  7.2 MB where it was refused. Classes, ramps and wind, whose exact colors the page reads values from, are lossless
+  WebP: the same pixels in about half the bytes.
+- The frames of a time lapse that are steps of one Zarr store read a tile's cells together (`ArraySource.tile_many`):
+  a store that keeps many hours in a chunk had it decoded once an hour. A day of NOAA's hourly GFS analysis opened on
+  the United States bakes to its full detail there in 50 s, where it was sharp to zoom 1 after 90.
 
 ### Fixed
 

@@ -222,3 +222,27 @@ def test_a_local_store_reads_locally_and_a_remote_one_over_the_network(series, s
     assert not any(src.reads_remote for _lb, src in local)
     assert all(src.reads_remote for _lb, src in remote)
     assert not multidim.open_multidim(dataset()).select(0)._source(TIMES[0]).reads_remote
+
+
+def test_a_tile_of_every_step_reads_each_chunk_once_and_matches(series, monkeypatch):
+    """A day of hours in one chunk was decoded once an hour to bake a map."""
+    from georest.multidim import ArraySource
+    from georest.view import _bake
+    made = [_cogroutes.register(src, {"bands": ["temp"], **VIZ}, label=lb) for lb, src in multidim.open_multidim(series)]
+    entries = [_cogroutes.REGISTRY[i] for i in made]
+    lon, lat = lonlat(3, 4)
+    x, y = _bake._tile_xy(lon, lat, 8)
+    try:
+        alone = [e.source.tile(8, x, y, e.plan) for e in entries]
+        assert len(set(alone)) > 1  # the steps differ
+        seen = _count_chunk_reads(monkeypatch)
+        assert _bake._frames_tiles(entries, 8, x, y) == alone
+        together = len(seen)
+        entries[0].source.tile(8, x, y, entries[0].plan)
+        assert together == len(seen) - together  # as many as one step takes
+        outside = _bake._frames_tiles(entries, 8, 0, 0)
+        assert outside == [e.source.tile(8, 0, 0, e.plan) for e in entries]
+        assert ArraySource.tile_many([e.source for e in entries][:1], 8, x, y, [entries[0].plan]) == alone[:1]
+    finally:
+        for i in made:
+            _cogroutes.REGISTRY.pop(i, None)

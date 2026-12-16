@@ -75,15 +75,17 @@ def _frames(layer):
 
 def _around(bounds, view):
     """The part of ``bounds`` in ``view`` and an eighth of it more on each
-    side, or None when that is about all of it, or none of it."""
+    side, or None when that is most of it (over half of its tiles at the zoom
+    it would be seen at), or none of it."""
     if not view:
         return None
     w, s, e, n = view
     dx, dy = (e - w) / 8, (n - s) / 8
     area = [max(w - dx, bounds[0]), max(s - dy, bounds[1]), min(e + dx, bounds[2]), min(n + dy, bounds[3])]
-    if area[0] >= area[2] or area[1] >= area[3] or extent_zoom(area) <= extent_zoom(bounds):
+    if area[0] >= area[2] or area[1] >= area[3]:
         return None
-    return area
+    z = extent_zoom(area) + 2
+    return None if len(tiles_covering(area, z)) * 2 > len(tiles_covering(bounds, z)) else area
 
 
 #: The most features a served vector layer may put into a saved page.
@@ -164,6 +166,26 @@ def _photo_uri(png) -> str:
     return "data:image/webp;base64," + base64.b64encode(out.getvalue()).decode("ascii")
 
 
+def _exact_uri(png) -> str:
+    """A tile whose colors are read back as values or classes, as lossless
+    WebP: the same pixels in about half the bytes of its PNG."""
+    from PIL import Image
+    out = io.BytesIO()
+    Image.open(io.BytesIO(png)).convert("RGBA").save(out, "WEBP", lossless=True, quality=60, method=3)
+    media, data = ("webp", out.getvalue()) if out.tell() < len(png) else ("png", png)
+    return f"data:image/{media};base64," + base64.b64encode(data).decode("ascii")
+
+
+def _frames_tiles(entries, z, x, y) -> list:
+    """The tile of every frame of a time lapse, in order. Steps of one
+    dataset (a Zarr store's hours) read their cells together."""
+    sources = [e.source for e in entries]
+    keys = {s.batch_key() if hasattr(type(s), "tile_many") else None for s in sources}
+    if len(sources) > 1 and len(keys) == 1 and None not in keys:
+        return type(sources[0]).tile_many(sources, z, x, y, [e.plan for e in entries])
+    return [e.source.tile(z, x, y, e.plan) for e in entries]
+
+
 class _Tiles:
     """One raster layer's tiles on their way into a page: how to read them
     (``read(z, x, y)``: bytes or None for each frame), and those kept."""
@@ -198,20 +220,21 @@ class _Tiles:
             # every frame of a tile in turn: a time lapse's frames share their
             # chunks (a Zarr chunk holds many time steps), which are then read
             # while still in the chunk cache, not again for each frame
-            self.read = lambda z, x, y: [e.source.tile(z, x, y, e.plan) for e in entries]
+            self.read = lambda z, x, y: _frames_tiles(entries, z, x, y)
         self.tiles = [{} for _ in self.photo]
 
-    def uris(self, z, x, y):
+    def uris(self, z, x, y, each=map):
+        """The tile of every frame as a data URI, None where it is empty;
+        ``each`` maps over the frames (a pool's, to compress several at once)."""
         from ..cog import TRANSPARENT_PNG
-        out = []
-        for data, photo in zip(self.read(z, x, y), self.photo):
+
+        def uri(data, photo):
             if data is None or data == TRANSPARENT_PNG:
-                out.append(None)
-            elif photo:
-                out.append(_photo_uri(data))
-            else:
-                out.append(f"data:{self.media};base64," + base64.b64encode(data).decode("ascii"))
-        return out
+                return None
+            if self.archive:  # as the archive stores it
+                return f"data:{self.media};base64," + base64.b64encode(data).decode("ascii")
+            return _photo_uri(data) if photo else _exact_uri(data)
+        return list(each(uri, self.read(z, x, y), self.photo))
 
     def holds(self) -> dict:
         """{zoom: the tiles baked at it, [x0, y0, x1, y1], or None for all of them}"""
@@ -250,8 +273,7 @@ class _Tiles:
                     png = io.BytesIO()
                     tile.save(png, "PNG")
                     made[fi][f"{z}/{x}/{y}"] = (
-                        _photo_uri(png.getvalue()) if photo
-                        else "data:image/png;base64," + base64.b64encode(png.getvalue()).decode("ascii"))
+                        _photo_uri(png.getvalue()) if photo else _exact_uri(png.getvalue()))
             room -= sum(len(uri) for tiles in made for uri in tiles.values())
             if room < 0:
                 break
@@ -294,14 +316,20 @@ def _steps(bounds, low, top, view):
     of it)]. Its extent zoom, then each deeper one; of a layer much larger
     than the view, the view first, to about the zoom it is seen at (two past
     the one that fits it in four tiles), then the layer's extent zoom, then
-    the other zooms around the view, then deeper ones of all of it."""
+    the other zooms around the view, then deeper ones of all of it. Where
+    both fit in four tiles at the same zoom (the United States, of a world
+    grid), the zoom it is seen at comes first and alone: its tiles make the
+    ones farther out (``_Tiles.shrink``), and a tile that spans the world
+    can cost as much to read as all of those."""
     first = min(max(extent_zoom(bounds), low), top)
     whole = [(z, None) for z in range(first, top + 1)]
     area = _around(bounds, view)
     near = min(max(extent_zoom(area), low), top) if area else first
-    if area is None or (near == first and len(tiles_covering(bounds, first)) <= 4):
-        return whole
     seen = min(near + 2, top)
+    if area is None or seen == first:
+        return whole
+    if near == first and len(tiles_covering(bounds, first)) <= 4:
+        return [(z, area) for z in range(seen, top + 1)] + whole
     return ([(z, area) for z in range(near, seen + 1)] + [(first, None)]
             + [(z, area) for z in [*range(first + 1, near), *range(seen + 1, top + 1)]] + whole[1:])
 
@@ -324,9 +352,14 @@ def _plan_zooms(layers, tile_budget, view=None) -> dict:
         if wind_top is not None:
             top = min(top, int(wind_top))
         # particles read whole u/v tiles, not a piece of one farther out
-        steps = _steps(bounds, int(layer["source"].get("minZoom", 0)), top, view if wind_top is None else None)
+        low = int(layer["source"].get("minZoom", 0))
+        steps = _steps(bounds, low, top, view if wind_top is None else None)
         z0, area0 = steps[0]
         n0 = len(tiles_covering(area0 or bounds, z0)) * nframes
+        while area0 and used + n0 > tile_budget and z0 > max(extent_zoom(area0), low):  # many frames: one zoom less of each
+            z0 -= 1
+            n0 = len(tiles_covering(area0, z0)) * nframes
+            steps = [(z0, area0)] + steps
         if archive and used + n0 > tile_budget:
             # an archive that starts deep (imagery from zoom 12) can need
             # hundreds of tiles at its first zoom: left served, not baked
@@ -398,13 +431,20 @@ def _bake_zooms(pool, work, folder, max_bytes, max_seconds):
                             and began - start + len(positions) * tile_seconds > max_seconds)):
                     stopped.add(kind)
                     continue
-            grew, kept = 0, [{} for _ in w.tiles]
-            if folder:
-                for _ in _each(pool, w, lambda x, y, w=w, z=z: w.write(folder, z, x, y), positions):
-                    pass
-            else:
-                late = False
-                for n, ((x, y), uris) in enumerate(_each(pool, w, lambda x, y, w=w, z=z: w.uris(z, x, y), positions), 1):
+            # the zoom that has to fit: one less of a first zoom around the view
+            # while that passes max_bytes
+            least = z if i or area is None else max(extent_zoom(area), int(w.layer["source"].get("minZoom", 0)))
+            while True:
+                grew, kept = 0, [{} for _ in w.tiles]
+                if folder:
+                    for _ in _each(pool, w, lambda x, y, w=w, z=z: w.write(folder, z, x, y), positions):
+                        pass
+                    break
+                late = heavy = False
+                # a time lapse is read a tile at a time, here: its frames are compressed in the pool
+                each = pool.map if len(w.photo) > 1 else map
+                for n, ((x, y), uris) in enumerate(
+                        _each(pool, w, lambda x, y, w=w, z=z, each=each: w.uris(z, x, y, each), positions), 1):
                     for fi, uri in enumerate(uris):
                         if uri is not None:
                             kept[fi][f"{z}/{x}/{y}"] = uri
@@ -416,16 +456,21 @@ def _bake_zooms(pool, work, folder, max_bytes, max_seconds):
                             now - start + (now - began) * (len(positions) - 1) > max_seconds):
                         late = True
                         break
-                if late:
-                    stopped.add(kind)
+                    if max_bytes is not None and size + grew > max_bytes:
+                        heavy = True
+                        break
+                if heavy and z > least:
+                    z -= 1
+                    positions = tiles_covering(area, z)
                     continue
-                if max_bytes is not None and size + grew > max_bytes:
-                    if not i:
-                        raise ValueError(f"{w.layer['name']}: its tiles at zoom {z}, which shows all of it, pass "
-                                         f"the {max_bytes:,} bytes the page has left for them. Map a smaller "
-                                         "area, or fewer layers or frames.")
-                    stopped.add(kind)  # heavier than its last zoom said: without this zoom
-                    continue
+                break
+            if not folder and (late or heavy):
+                if not i:
+                    raise ValueError(f"{w.layer['name']}: its tiles at zoom {z}, which shows all of it, pass "
+                                     f"the {max_bytes:,} bytes the page has left for them. Map a smaller "
+                                     "area, or fewer layers or frames.")
+                stopped.add(kind)  # slower or heavier than its last zoom said: without this zoom
+                continue
             for fi, tiles in enumerate(kept):
                 w.tiles[fi].update(tiles)
             size += grew

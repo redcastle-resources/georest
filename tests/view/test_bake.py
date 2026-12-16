@@ -59,7 +59,7 @@ def test_inline_embeds_data_uris_and_returns_one_file(lc):
     m.addLayer(lc)
     html = m.export_html(inline=True, tile_budget=20)
     baked = doc_of(html)["layers"][0]["source"]["baked"]
-    assert baked["tiles"] and all(v.startswith("data:image/png;base64,") for v in baked["tiles"].values())
+    assert baked["tiles"] and all(v.startswith("data:image/") for v in baked["tiles"].values())
     assert all(re.fullmatch(r"\d+/\d+/\d+", k) for k in baked["tiles"])
 
 

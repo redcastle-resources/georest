@@ -303,7 +303,7 @@ def test_with_georest_view_bake_a_notebook_cog_map_is_framed_inline_with_its_til
     m = mapper()
     m.addLayer(lc)
     assert m.view() is None and len(shown) == 1
-    assert shown[0].startswith("<iframe srcdoc=") and "data:image/png;base64," in shown[0]
+    assert shown[0].startswith("<iframe srcdoc=") and "data:image/webp;base64," in shown[0]
 
 
 def test_without_georest_view_bake_a_notebook_cog_map_still_uses_the_server(monkeypatch, lc):

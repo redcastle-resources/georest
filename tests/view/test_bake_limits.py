@@ -64,10 +64,25 @@ def test_class_colors_stay_exact(tmp_path):
     m.addLayer(classes(tmp_path / "c.tif"), {"autoViz": True}, "Classes")
     (b,), _ = baked(m, tile_budget=20)
     for uri in b["tiles"].values():
-        assert uri.startswith("data:image/png;base64,")
         a = np.asarray(Image.open(io.BytesIO(base64.b64decode(uri.split(",", 1)[1]))).convert("RGBA"))
         drawn = {tuple(int(v) for v in c) for c in a[a[..., 3] > 0][:, :3]}
         assert drawn <= {(0x22, 0x8B, 0x22), (0x1F, 0x78, 0xB4)}
+
+
+def test_a_ramp_keeps_every_pixel_in_fewer_bytes(tmp_path):
+    from PIL import Image
+    from georest.view._cogroutes import REGISTRY
+    m = mapper()
+    m.addLayer(world(tmp_path / "w.tif"), {"min": 0, "max": 40}, "Temperature")
+    (b,), _ = baked(m, tile_budget=20)
+    entry = REGISTRY[m._doc["layers"][0]["source"]["id"]]
+    kept = read = 0
+    for key, uri in b["tiles"].items():
+        png, raw = entry.source.tile(*map(int, key.split("/")), entry.plan), base64.b64decode(uri.split(",", 1)[1])
+        a, w = (np.asarray(Image.open(io.BytesIO(x)).convert("RGBA")) for x in (png, raw))
+        assert np.array_equal(a[..., 3], w[..., 3]) and np.array_equal(a[a[..., 3] > 0], w[w[..., 3] > 0])
+        kept, read = kept + len(raw), read + len(png)
+    assert kept < 0.8 * read
 
 
 def test_max_bytes_bakes_as_deep_as_fits_and_is_never_passed(tmp_path):
@@ -88,7 +103,7 @@ def test_a_zoom_heavier_than_predicted_is_left_out_whole(tmp_path, monkeypatch):
     m.addLayer(photo(tmp_path / "p.tif"), dict(RGB), "Photo")
     real = _bake._Tiles.uris
     monkeypatch.setattr(_bake._Tiles, "uris",
-                        lambda self, z, x, y: [u and u * (1 if z == self.steps[0][0] else 50) for u in real(self, z, x, y)])
+                        lambda self, z, x, y, *a: [u and u * (1 if z == self.steps[0][0] else 50) for u in real(self, z, x, y, *a)])
     (first,), _ = baked(m, tile_budget=1)
     size = sum(map(len, first["tiles"].values()))
     (b,), _ = baked(m, max_bytes=size * 8)
@@ -182,10 +197,10 @@ def test_all_of_a_slow_layer_is_left_out_before_the_view_is(tmp_path, monkeypatc
     first = _bake.extent_zoom(bounds_of(m))
     real = _bake._Tiles.uris
 
-    def slow(self, z, x, y):
+    def slow(self, z, x, y, *a):
         if z == first:
             time.sleep(0.4)
-        return real(self, z, x, y)
+        return real(self, z, x, y, *a)
     monkeypatch.setattr(_bake._Tiles, "uris", slow)
     (b,), _ = baked(m, max_seconds=0.5, max_bytes=10**7, view=at((w + e) / 2, (s + n) / 2, 0.02))
     assert b["tiles"] and None not in b["zooms"].values()
@@ -225,3 +240,53 @@ def test_a_large_vector_layer_gives_its_features_around_the_view(tmp_path, monke
     with pytest.raises(ValueError, match="where the map opens"):
         _bake.bake(m._doc, inline=True, view=view)
     assert "near" not in _bake.bake(m._doc, inline=True)["layers"][0]["source"]
+
+
+def world(path, n=1440):
+    """A quarter-degree world grid, as a weather model's."""
+    yy, xx = np.mgrid[0:n // 2, 0:n] / n
+    a = (20 + 15 * np.cos(6.28 * yy) + 5 * np.sin(30 * xx)).astype("float32")[None]
+    return write_cog(a, str(path), from_origin(-180, 90, 360 / n, 360 / n), "EPSG:4326", band_names=["t"])
+
+
+UNITED_STATES = [-154.5, -3, -42.5, 82.8]  # what a 1,280 px map at zoom 4 shows
+
+
+def test_a_world_grid_opened_on_a_country_is_sharp_there(tmp_path, monkeypatch):
+    """Both fit in four tiles at zoom 1, so the world was read first, and a
+    day of hourly steps had no time left for anything deeper."""
+    import time
+    m = mapper()
+    m.addTimeLapse([world(tmp_path / f"{i}.tif") for i in range(3)], {"min": 0, "max": 40}, "Temperature")
+    top = m._doc["layers"][0]["source"]["maxZoom"]
+    read = []
+    real = _bake._Tiles.uris
+
+    def slow(self, z, x, y, *a):
+        read.append(z)
+        if z <= 1:
+            time.sleep(0.5)  # a tile that spans the world
+        return real(self, z, x, y, *a)
+    monkeypatch.setattr(_bake._Tiles, "uris", slow)
+    doc = _bake.bake(m._doc, inline=True, max_bytes=10**7, max_seconds=1, view=UNITED_STATES)
+    frames = [f["baked"] for f in doc["layers"][0]["source"]["frames"]]
+    area = _bake._around(m._doc["layers"][0]["source"]["bounds"], UNITED_STATES)
+    seen = min(top, _bake.extent_zoom(area) + 2)
+    assert read[0] == seen and all(b["maxZoom"] >= seen for b in frames), (read[:3], seen)
+    for b in frames:
+        assert {f"{seen}/{x}/{y}" for x, y in _bake.tiles_covering(UNITED_STATES, seen)} <= b["tiles"].keys()
+        assert any(zoom_of(k) == 0 for k in b["tiles"])  # zoomed out, made from the same tiles
+
+
+def test_a_first_zoom_around_the_view_too_heavy_is_one_less(tmp_path):
+    m = mapper()
+    m.addLayer(world(tmp_path / "w.tif"), {"min": 0, "max": 40}, "Temperature")
+    (b,), _ = baked(m, view=UNITED_STATES, max_bytes=10**7)
+    area = _bake._around(bounds_of(m), UNITED_STATES)
+    seen = _bake.extent_zoom(area) + 2
+    limit = int(0.8 * sum(len(b["tiles"][f"{seen}/{x}/{y}"]) for x, y in _bake.tiles_covering(area, seen)))
+    (less,), _ = baked(m, view=UNITED_STATES, max_bytes=limit)
+    assert less["tiles"] and less["maxZoom"] == seen - 1
+    assert sum(map(len, less["tiles"].values())) <= limit
+    with pytest.raises(ValueError, match="Temperature.*smaller area"):
+        baked(m, view=UNITED_STATES, max_bytes=100)
