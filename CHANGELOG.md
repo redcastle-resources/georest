@@ -32,6 +32,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A map with two time lapses shown loads both. Adding the second turns the first off, and when that happened while
   Earth Engine was still loading the first stopped with an error in the console and showed loading for good.
+- A time lapse's box was 5 px taller than its buttons and sliders: the frame's label had lost its line height. In a
+  narrow pane its sliders now end where the opacity slider does, not 5 px short of it.
 - Features with no number in a layer colored by `colorProperty` are gray, as those in no class are, not the
   layer's own random color.
 - One dropped connection to an ArcGIS service left its layer off the map: the service's metadata was asked for
