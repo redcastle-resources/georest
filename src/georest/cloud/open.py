@@ -294,6 +294,13 @@ def open_asset(scene: Any, asset: Any = None):
     return _open(scene, asset, {})
 
 
+def asset_keys(scene: Any) -> list:
+    """The names of a scene's files (what ``open_asset`` takes as ``asset``)."""
+    if isinstance(scene, dict) and scene.get("type") in ("Feature", "Collection") and not scene.get("catalog"):
+        return list(_files_of(scene)["key"])
+    return list(stac.assets(*_where(scene))["key"])
+
+
 def _open(scene, asset, docs):
     """open_asset, with ``docs`` caching collection documents across calls."""
     if isinstance(scene, dict) and scene.get("type") in ("Feature", "Collection") and not scene.get("catalog"):

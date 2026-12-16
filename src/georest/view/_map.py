@@ -523,11 +523,25 @@ def cog_items(obj):
     return [(str(lb), o) for lb, o in items]
 
 
-def _stack_bands(asset, viz):
-    """Three assets stacked (["red", "green", "blue"]) draw as red, green and
-    blue in that order unless viz names its bands."""
-    if isinstance(asset, (list, tuple)) and len(asset) == 3 and not viz.get("bands"):
+def _stac_asset(obj, viz):
+    """viz's "asset", taken out. Without one, "bands" that are all files of
+    the scene name it: a Sentinel-2 scene keeps one file per band, so
+    {"bands": ["red", "green", "blue"]} draws them, as it does for an Earth
+    Engine image. Three assets stacked draw as red, green and blue in that
+    order unless viz names its bands."""
+    from ..sources._viz import _list
+    asset = viz.pop("asset", None)
+    bands = _list(viz.get("bands"))
+    if asset is None and bands:
+        from ..cloud.open import asset_keys
+        first = obj[0] if isinstance(obj, list) else obj
+        if hasattr(first, "iterrows"):
+            first = first.iloc[0] if len(first) else None
+        if first is not None and set(bands) <= set(asset_keys(first)):
+            asset = list(bands)
+    if isinstance(asset, (list, tuple)) and len(asset) == 3 and not bands:
         viz["bands"] = list(asset)
+    return asset
 
 
 def stac_source(obj, viz):
@@ -536,9 +550,8 @@ def stac_source(obj, viz):
     georest.cloud.open_asset; a DataFrame of scenes, one mosaic of them all
     (least cloudy first). Shared with geeViz."""
     from ..cloud.open import open_asset
-    asset = viz.pop("asset", None)
+    asset = _stac_asset(obj, viz)
     viz.pop("by", None)
-    _stack_bands(asset, viz)
     if hasattr(obj, "iterrows"):
         from ..sources import MosaicSource
         rows = [r for _, r in obj.iterrows()]
@@ -555,9 +568,8 @@ def stac_series(obj, viz):
     """A Collection (a time lapse) from scenes (viz's "asset" and "by" are
     taken out): one frame per date, scenes of a date mosaicked."""
     from ..cloud.open import to_collection
-    asset = viz.pop("asset", None)
+    asset = _stac_asset(obj, viz)
     by = viz.pop("by", "day")
-    _stack_bands(asset, viz)
     return to_collection(obj, asset, by=by)
 
 

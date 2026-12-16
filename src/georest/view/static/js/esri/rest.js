@@ -12,7 +12,22 @@ export class EsriError extends Error {
   }
 }
 
-const CROSS_SITE = "This service does not allow requests from this page.";
+const CROSS_SITE = "This service did not answer, or does not allow requests from this page.";
+// Waits (ms) before asking again when no answer came at all. FEMA's flood
+// service drops one connection in several; a layer's metadata is asked once,
+// so one drop left the layer off the map with the service working.
+export const RETRY_MS = [400, 1200];
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function again(send, delays) {
+  for (let i = 0; ; i++) {
+    await wait(delays[i]);
+    try {
+      return await send();
+    } catch (e) {
+      if (!(e instanceof TypeError) || i + 1 >= delays.length) throw e;
+    }
+  }
+}
 
 // ---- secured services ----
 // A layer added with a token is secured: its token stays with the server
@@ -58,7 +73,8 @@ function encodeParams(params) {
   return out;
 }
 
-// esriRequest(url, params, {fetch, signal, maxGet}) -> Promise of the JSON.
+// esriRequest(url, params, {fetch, signal, maxGet, retryMs}) -> Promise of the
+// JSON. A request that gets no answer is asked again after each of retryMs.
 // ArcGIS answers many failures with HTTP 200 and an {error} body: both that
 // and an HTTP error reject with EsriError.
 export async function esriRequest(url, params = {}, opts = {}) {
@@ -85,9 +101,13 @@ export async function esriRequest(url, params = {}, opts = {}) {
       // the service refused a cross-site request: when the page has a proxy
       // (Map.view()), ask again through it, and keep asking that way
       const root = serviceRoot(url);
-      if (!(e instanceof TypeError) || !proxyBase || SECURED.has(root) || VIA_PROXY.has(root)) throw e;
-      VIA_PROXY.add(root);
-      res = await send();
+      const delays = opts.retryMs || RETRY_MS;
+      if (!(e instanceof TypeError)) throw e;
+      if (proxyBase && !SECURED.has(root) && !VIA_PROXY.has(root)) {
+        VIA_PROXY.add(root);
+        res = await send();
+      } else if (delays.length) res = await again(send, delays);
+      else throw e;
     }
   } catch (e) {
     if (e && (e.name === "AbortError" || e instanceof EsriError)) throw e;

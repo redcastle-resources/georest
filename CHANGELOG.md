@@ -20,6 +20,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- One dropped connection to an ArcGIS service left its layer off the map: the service's metadata was asked for
+  once. The viewer now asks again, twice, as it does for tiles. FEMA's flood service drops one connection in
+  several.
+- A STAC scene mapped with `{"bands": ["red", "green", "blue"]}` and no `asset` failed ("No band 'red'; the
+  bands are ['b1']") when the scene keeps one file per band, as Sentinel-2 does. Bands that name the scene's
+  files now open those files.
 - `Map.addLayer` drew a GeoDataFrame in a projected coordinate system with its meters read as degrees, so it
   was nowhere on the map, and a date column raised `TypeError`. Tables now go on the map in degrees with
   dates as text; one with no coordinate system whose coordinates are not degrees is refused, saying so.

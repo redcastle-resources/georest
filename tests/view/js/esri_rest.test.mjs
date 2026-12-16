@@ -54,11 +54,27 @@ test("an HTTP error rejects with EsriError", async () => {
 
 test("a blocked cross-site request says so", async () => {
   const fetch = fakeFetch([[() => true, () => new TypeError("Failed to fetch")]]);
-  await assert.rejects(esriRequest(STATES, {}, { fetch }), (e) => {
+  await assert.rejects(esriRequest(STATES, {}, { fetch, retryMs: [1, 1] }), (e) => {
     assert.ok(e instanceof EsriError);
-    assert.equal(e.message, "This service does not allow requests from this page.");
+    assert.equal(e.message, "This service did not answer, or does not allow requests from this page.");
     return true;
   });
+  assert.equal(fetch.calls.length, 3, "asked again after each wait, then given up");
+});
+
+// FEMA's flood service resets one connection in several: one reset of the
+// metadata request left its zones off a map the service was drawing.
+test("a dropped connection is asked again", async () => {
+  let n = 0;
+  const fetch = fakeFetch([[() => true, () => (++n === 1 ? new TypeError("Failed to fetch") : { ok: 1 })]]);
+  assert.deepEqual(await esriRequest(STATES, {}, { fetch, retryMs: [1, 1] }), { ok: 1 });
+  assert.equal(fetch.calls.length, 2);
+});
+
+test("a canceled request is not asked again", async () => {
+  const fetch = fakeFetch([[() => true, () => Object.assign(new Error("aborted"), { name: "AbortError" })]]);
+  await assert.rejects(esriRequest(STATES, {}, { fetch, retryMs: [1, 1] }), (e) => e.name === "AbortError");
+  assert.equal(fetch.calls.length, 1);
 });
 
 test("serviceInfo asks once per URL", async () => {
