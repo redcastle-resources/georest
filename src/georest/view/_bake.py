@@ -4,6 +4,9 @@ server: in a folder beside the HTML, or inline as data URIs.
 An exported page has no server to ask for values, so its Query and Chart
 area read tile colors, and say so on the card.
 
+A page with a size or time limit (geeViz's hosted maps) gives ``max_bytes``
+and ``max_seconds``: its layers are then baked as deep as those allow.
+
 Copyright 2026 Ryan Rock and Ian Housman
 
 Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,8 +19,13 @@ from __future__ import annotations
 
 import base64
 import copy
+import io
+import json
 import math
 import os
+import time
+import warnings
+from concurrent.futures import ThreadPoolExecutor
 
 #: Tiles baked over all COG layers of one page, at most. Each layer gets its
 #: extent zoom; deeper zooms are added a zoom at a time to every layer, the
@@ -25,6 +33,10 @@ import os
 COG_TILE_BUDGET = 4000
 #: The largest inline page (tiles as data URIs), in bytes.
 INLINE_MAX_BYTES = 25 * 1024 * 1024
+#: Tiles read at once while baking (a tile from a remote COG is mostly waiting).
+BAKE_WORKERS = 8
+#: WebP quality of an inline photo's tiles (a three band layer).
+PHOTO_QUALITY = 85
 _MAX_LAT = 85.05112878
 
 
@@ -109,35 +121,82 @@ def _bake_vector(layer):
 _EXT = {"png": "png", "jpg": "jpg", "webp": "webp", "avif": "avif"}
 
 
-def _bake_archive(layer, zooms, folder):
-    """A raster tile archive's tiles, copied as the archive stores them: into
-    ``folder`` (a template), or as data URIs. Returns (baked, uri bytes)."""
-    from ._archives import REGISTRY
-    entry = REGISTRY.get(layer["source"].get("id"))
-    if entry is None:
-        raise ValueError(f"{layer['name']}: its tile archive is no longer registered; add the layer again.")
-    archive = entry["archive"]
-    info = archive.info()
-    ext = _EXT.get(info["tile_type"], "png")
-    bounds = layer["source"]["bounds"]
-    tiles, size = {}, 0
-    for z in zooms:
-        for x, y in tiles_covering(bounds, z):
-            data = archive.tile(z, x, y)
+def _photo_uri(png) -> str:
+    """A photo's tile as a WebP data URI, about a seventh of its PNG: the page
+    then holds a zoom or two more of it. Only for three band pictures: a
+    class, a ramp or a wind tile carries its values in its exact colors."""
+    from PIL import Image
+    out = io.BytesIO()
+    Image.open(io.BytesIO(png)).save(out, "WEBP", quality=PHOTO_QUALITY)
+    return "data:image/webp;base64," + base64.b64encode(out.getvalue()).decode("ascii")
+
+
+class _Tiles:
+    """One raster layer's tiles on their way into a page: how to read them
+    (``read(z, x, y)``: bytes or None for each frame), and those kept."""
+
+    def __init__(self, layer, zooms):
+        self.layer, self.zooms = layer, zooms
+        self.bounds = layer["source"]["bounds"]
+        self.archive = layer.get("type") == "tilearchive"
+        self.done = []          # zooms baked
+        self.per_tile = (0, 0)  # (bytes, seconds) of a tile position at the last zoom baked
+        if self.archive:
+            from ._archives import REGISTRY
+            entry = REGISTRY.get(layer["source"].get("id"))
+            if entry is None:
+                raise ValueError(f"{layer['name']}: its tile archive is no longer registered; add the layer again.")
+            archive = entry["archive"]
+            info = archive.info()
+            self.ext = _EXT.get(info["tile_type"], "png")
+            self.media = info["media_type"]
+            self.photo = [False]
+            self.read = lambda z, x, y: [archive.tile(z, x, y)]
+        else:
+            from ._cogroutes import REGISTRY
+            entries = []
+            for frame in _frames(layer):
+                entry = REGISTRY.get(frame.get("id"))
+                if entry is None:
+                    raise ValueError(f"{layer['name']}: its COG is no longer registered; add the layer again.")
+                entries.append(entry)
+            self.ext, self.media = "png", "image/png"
+            self.photo = [getattr(e.plan, "mode", None) == "rgb" for e in entries]
+            # every frame of a tile in turn: a time lapse's frames share their
+            # chunks (a Zarr chunk holds many time steps), which are then read
+            # while still in the chunk cache, not again for each frame
+            self.read = lambda z, x, y: [e.source.tile(z, x, y, e.plan) for e in entries]
+        self.tiles = [{} for _ in self.photo]
+
+    def uris(self, z, x, y):
+        from ..cog import TRANSPARENT_PNG
+        out = []
+        for data, photo in zip(self.read(z, x, y), self.photo):
+            if data is None or data == TRANSPARENT_PNG:
+                out.append(None)
+            elif photo:
+                out.append(_photo_uri(data))
+            else:
+                out.append(f"data:{self.media};base64," + base64.b64encode(data).decode("ascii"))
+        return out
+
+    def write(self, folder, z, x, y):
+        for fi, data in enumerate(self.read(z, x, y)):
             if data is None:
                 continue
-            if folder:
-                d = os.path.join(folder[0], layer["id"], str(z), str(x))
-                os.makedirs(d, exist_ok=True)
-                with open(os.path.join(d, f"{y}.{ext}"), "wb") as f:
-                    f.write(data)
-            else:
-                uri = f"data:{info['media_type']};base64," + base64.b64encode(data).decode("ascii")
-                size += len(uri)
-                tiles[f"{z}/{x}/{y}"] = uri
-    if folder:
-        return {"url": f"{folder[1]}/{layer['id']}/{{z}}/{{x}}/{{y}}.{ext}", "maxZoom": zooms[-1]}, 0
-    return {"tiles": tiles, "maxZoom": zooms[-1]}, size
+            parts = [self.layer["id"]] + ([] if self.archive else [str(fi)]) + [str(z), str(x)]
+            d = os.path.join(folder, *parts)
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, f"{y}.{self.ext}"), "wb") as f:
+                f.write(data)
+
+
+def _each(pool, job, positions):
+    """``job(x, y)`` over tile positions, in order: the first alone, so the
+    others find the file's header and chunks already read."""
+    if positions:
+        yield positions[0], job(*positions[0])
+        yield from zip(positions[1:], pool.map(lambda p: job(*p), positions[1:]))
 
 
 def _inline_too_big():
@@ -190,15 +249,81 @@ def _plan_zooms(layers, tile_budget) -> dict:
     return plans
 
 
-def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET) -> dict:
+def _bake_rasters(work, folder, max_bytes, max_seconds):
+    """Read every layer's planned zooms: its extent zoom first, then a zoom
+    at a time for every layer from the top of the map down. With ``max_bytes``
+    or ``max_seconds`` a layer stops before the zoom that would pass one."""
+    from rasterio.errors import NotGeoreferencedWarning
+    # PNGs written side by side can warn about each other's in-memory dataset
+    # (see cog._source._RASTERIZE_LOCK); warning filters are the process's, so
+    # they are put back only after the last thread is done with them
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", NotGeoreferencedWarning)
+        pool = ThreadPoolExecutor(BAKE_WORKERS, thread_name_prefix="georest-bake")
+        try:
+            _bake_zooms(pool, work, folder, max_bytes, max_seconds)
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
+
+
+def _bake_zooms(pool, work, folder, max_bytes, max_seconds):
+    size, start = 0, time.monotonic()
+    rounds = [[(w, w.zooms[0]) for w in work]]
+    for i in range(1, max((len(w.zooms) for w in work), default=0)):
+        rounds.append([(w, w.zooms[i]) for w in reversed(work) if i < len(w.zooms)])
+    stopped = set()
+    for i, steps in enumerate(rounds):
+        for w, z in steps:
+            if id(w) in stopped:
+                continue
+            positions = tiles_covering(w.bounds, z)
+            began = time.monotonic()
+            if i:
+                tile_bytes, tile_seconds = w.per_tile
+                if ((max_bytes is not None and size + len(positions) * tile_bytes > max_bytes)
+                        or (max_seconds is not None
+                            and began - start + len(positions) * tile_seconds > max_seconds)):
+                    stopped.add(id(w))
+                    continue
+            grew, kept = 0, [{} for _ in w.tiles]
+            if folder:
+                for _ in _each(pool, lambda x, y, w=w, z=z: w.write(folder, z, x, y), positions):
+                    pass
+            else:
+                for (x, y), uris in _each(pool, lambda x, y, w=w, z=z: w.uris(z, x, y), positions):
+                    for fi, uri in enumerate(uris):
+                        if uri is not None:
+                            kept[fi][f"{z}/{x}/{y}"] = uri
+                            grew += len(uri)
+                    if max_bytes is None and size + grew > INLINE_MAX_BYTES:
+                        raise _inline_too_big()
+                if max_bytes is not None and size + grew > max_bytes:
+                    if not i:
+                        raise ValueError(f"{w.layer['name']}: its tiles at zoom {z}, which shows all of it, pass "
+                                         f"the {max_bytes:,} bytes the page has left for them. Map a smaller "
+                                         "area, or fewer layers or frames.")
+                    stopped.add(id(w))  # heavier than its last zoom said: without this zoom
+                    continue
+            for fi, tiles in enumerate(kept):
+                w.tiles[fi].update(tiles)
+            size += grew
+            w.done.append(z)
+            w.per_tile = (grew / len(positions), (time.monotonic() - began) / len(positions))
+
+
+def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET, max_bytes=None, max_seconds=None) -> dict:
     """A copy of ``doc`` whose COG layers carry baked tiles: written under
     ``<stem>_tiles/`` beside ``filename``, or inline (``inline=True`` or no
     filename). A raster tile archive's (PMTiles, MBTiles) tiles are copied
     the same way, from its extent zoom to its deepest, within the same
     budget; a served vector layer becomes the GeoJSON it holds. Prints the
-    zooms baked for each layer."""
-    from ..cog import TRANSPARENT_PNG
-    from ._cogroutes import REGISTRY
+    zooms baked for each layer.
+
+    ``max_bytes`` (what an inline page grows by: the tiles, and the features
+    of served vector layers, which come first) and ``max_seconds`` stop the
+    layers at the deepest zoom that stays within them, where an inline page
+    without ``max_bytes`` is refused past 25 MB. Every layer gets the zoom
+    that shows all of it, whatever the time that takes."""
     doc = copy.deepcopy(doc)
     inline = inline or not filename
     folder = None
@@ -206,66 +331,36 @@ def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET) -> dict:
         stem = os.path.splitext(os.path.basename(filename))[0]
         folder = (os.path.join(os.path.dirname(os.path.abspath(filename)), f"{stem}_tiles"), f"{stem}_tiles")
     plans = _plan_zooms(doc["layers"], tile_budget)
-    size = 0
+    work = []
     for layer in doc["layers"]:
         if layer.get("type") == "vector":
             _bake_vector(layer)
-            continue
-        archive = layer.get("type") == "tilearchive"
-        if not (archive or str(layer.get("type", "")).startswith("cog")):
-            continue
-        frames = [layer["source"]] if archive else _frames(layer)
-        bounds = layer["source"]["bounds"]
-        zooms = plans[id(layer)]
-        if not zooms:   # passed the budget at its first zoom (see _plan_zooms)
-            continue
-        if archive:
-            baked, grew = _bake_archive(layer, zooms, folder)
-            size += grew
-            if size > INLINE_MAX_BYTES:
-                raise _inline_too_big()
-            layer["source"] = {"bounds": bounds, "baked": baked, "maxZoom": zooms[-1],
-                               "minZoom": layer["source"].get("minZoom", 0), "format": layer["source"].get("format")}
-            count = sum(len(tiles_covering(bounds, z)) for z in zooms)
-            print(f"Baked zooms {zooms[0]}-{zooms[-1]} for {layer['name']} ({count} tiles).", flush=True)
-            continue
-        entries = []
-        for frame in frames:
-            entry = REGISTRY.get(frame.get("id"))
-            if entry is None:
-                raise ValueError(f"{layer['name']}: its COG is no longer registered; add the layer again.")
-            entries.append(entry)
-        tiles = [{} for _ in frames]
-        # tile by tile, every frame of a tile in turn: a time lapse's frames
-        # share their chunks (a Zarr chunk holds many time steps), which are
-        # then read while still in the chunk cache, not again for each frame
-        for z in zooms:
-            for x, y in tiles_covering(bounds, z):
-                for fi, entry in enumerate(entries):
-                    png = entry.source.tile(z, x, y, entry.plan)
-                    if folder:
-                        d = os.path.join(folder[0], layer["id"], str(fi), str(z), str(x))
-                        os.makedirs(d, exist_ok=True)
-                        with open(os.path.join(d, f"{y}.png"), "wb") as f:
-                            f.write(png)
-                    elif png != TRANSPARENT_PNG:
-                        uri = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
-                        size += len(uri)
-                        if size > INLINE_MAX_BYTES:
-                            raise _inline_too_big()
-                        tiles[fi][f"{z}/{x}/{y}"] = uri
-        # past the zoom baked the particles would find no u/v tiles: they
-        # ask for the deepest baked, scaled up
-        viz = layer.get("viz") or {}
-        if viz.get("windMaxTileZoom") is not None:
-            viz["windMaxTileZoom"] = min(int(viz["windMaxTileZoom"]), zooms[-1])
-        for fi, frame in enumerate(frames):
+            if max_bytes is not None:
+                max_bytes = max(0, max_bytes - len(json.dumps(layer["source"])))
+        elif plans.get(id(layer)):  # empty: past the budget at its first zoom (see _plan_zooms)
+            work.append(_Tiles(layer, plans[id(layer)]))
+    _bake_rasters(work, folder and folder[0], max_bytes, max_seconds)
+    for w in work:
+        layer, top = w.layer, w.done[-1]
+        if w.archive:
             if folder:
-                frame["baked"] = {"url": f"{folder[1]}/{layer['id']}/{fi}/{{z}}/{{x}}/{{y}}.png",
-                                  "maxZoom": zooms[-1]}
+                baked = {"url": f"{folder[1]}/{layer['id']}/{{z}}/{{x}}/{{y}}.{w.ext}", "maxZoom": top}
             else:
-                frame["baked"] = {"tiles": tiles[fi], "maxZoom": zooms[-1]}
-        count = len(frames) * sum(len(tiles_covering(bounds, z)) for z in zooms)
-        print(f"Baked zooms {zooms[0]}-{zooms[-1]} for {layer['name']} ({count} tiles).", flush=True)
+                baked = {"tiles": w.tiles[0], "maxZoom": top}
+            layer["source"] = {"bounds": w.bounds, "baked": baked, "maxZoom": top,
+                               "minZoom": layer["source"].get("minZoom", 0), "format": layer["source"].get("format")}
+        else:
+            # past the zoom baked the particles would find no u/v tiles: they
+            # ask for the deepest baked, scaled up
+            viz = layer.get("viz") or {}
+            if viz.get("windMaxTileZoom") is not None:
+                viz["windMaxTileZoom"] = min(int(viz["windMaxTileZoom"]), top)
+            for fi, frame in enumerate(_frames(layer)):
+                if folder:
+                    frame["baked"] = {"url": f"{folder[1]}/{layer['id']}/{fi}/{{z}}/{{x}}/{{y}}.png", "maxZoom": top}
+                else:
+                    frame["baked"] = {"tiles": w.tiles[fi], "maxZoom": top}
+        count = len(w.tiles) * sum(len(tiles_covering(w.bounds, z)) for z in w.done)
+        print(f"Baked zooms {w.done[0]}-{top} for {layer['name']} ({count} tiles).", flush=True)
     doc["cog"] = {"base": None}
     return doc

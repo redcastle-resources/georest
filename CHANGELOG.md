@@ -6,6 +6,23 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `georest.view._bake.bake` takes `max_bytes` and `max_seconds`, for a page with a size or time limit
+  (geeViz's hosted maps): each layer is baked to the deepest zoom that stays within them, every layer's
+  extent first, instead of the page being refused past 25 MB.
+
+### Changed
+
+- Tiles baked into a page are read eight at a time, and a three band picture's inline tiles are WebP (about a
+  seventh of their PNG): a Sentinel-2 scene inline to zoom 11 is 1.9 MB rather than 14 MB, and to zoom 12 is
+  7.2 MB where it was refused. Classes, ramps and wind stay PNG, whose exact colors the page reads values from.
+
+### Fixed
+
+- `usgs.waterdata.to_rows` given a helper's DataFrame returned no rows, so a gauge with a century of record
+  read as a gauge with none. It now returns the table's rows.
+
 ## [0.7.1] - 2026-12-17
 
 ### Fixed
