@@ -30,6 +30,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A map with two time lapses shown loads both. Adding the second turns the first off, and when that happened while
+  Earth Engine was still loading the first stopped with an error in the console and showed loading for good.
 - Features with no number in a layer colored by `colorProperty` are gray, as those in no class are, not the
   layer's own random color.
 - One dropped connection to an ArcGIS service left its layer off the map: the service's metadata was asked for

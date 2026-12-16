@@ -438,7 +438,10 @@ export function createLayerEngine(gmap, store, deps = {}) {
 
   // loader: the frame loader (engine/timelapse.js eeFrameLoader by default;
   // a time-enabled ArcGIS service's is esri/timelapse.js)
-  function addTimelapse(layer, loader) {
+  function addTimelapse(given, loader) {
+    // As it is now: a time lapse added after this one may have turned it off
+    // while Earth Engine was loading.
+    const layer = { ...given, ...store.get().layers.find((l) => l.id === given.id) };
     const r = {
       id: layer.id,
       kind: layer.kind,
@@ -602,7 +605,7 @@ export function createLayerEngine(gmap, store, deps = {}) {
     if (!r) return;
     r.visible = !!on;
     if (r.timelapse) {
-      r.tl.setVisible(r.visible);
+      if (r.tl) r.tl.setVisible(r.visible);
       frameLoading(r);
       return changed();
     }
