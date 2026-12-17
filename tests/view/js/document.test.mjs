@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createStore } from "../../../src/georest/view/static/js/state.js";
 import { createMapApi } from "../../../src/georest/view/static/js/api.js";
-import { applyDocument, documentUrl } from "../../../src/georest/view/static/js/document.js";
+import { applyDocument, besidePage, documentUrl } from "../../../src/georest/view/static/js/document.js";
 
 function setup() {
   const store = createStore();
@@ -25,6 +25,14 @@ const DOC = {
   view: { center: [-105, 40], zoom: 9 },
   commands: [["turnOnInspector"], ["setQueryPrecision", 2, 0.5]],
 };
+
+test("baked tiles in a folder are read from beside the page, not from its <base>", () => {
+  const t = "map_tiles/layer-1/0/{z}/{x}/{y}.png";
+  assert.equal(besidePage(t, "https://h.org/maps/map.html?a=b/c#d"), `https://h.org/maps/${t}`);
+  assert.equal(besidePage(t, "file:///C:/out/map.html"), `file:///C:/out/${t}`);
+  for (const u of ["https://t/{z}/{x}/{y}.png", "/t/{z}/{x}/{y}.png", "data:image/png;base64,AA"]) assert.equal(besidePage(u, "https://h.org/map.html"), u);
+  assert.equal(besidePage(t, undefined), t);
+});
 
 test("a document's layers, view and commands go through the Map API", () => {
   const s = setup();
