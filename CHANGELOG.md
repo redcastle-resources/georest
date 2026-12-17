@@ -10,6 +10,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A map with two time lapses shown loads both. Adding the second turns the first off, and when that happened while
   Earth Engine was still loading the first stopped with an error in the console and showed loading for good.
+- Turning on a time lapse while another one further up the list was showing turned both off.
 - A time lapse's box was 5 px taller than its buttons and sliders: the frame's label had lost its line height. In a
   narrow pane its sliders now end where the opacity slider does, not 5 px short of it.
 

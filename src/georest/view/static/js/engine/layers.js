@@ -731,6 +731,10 @@ export function createLayerEngine(gmap, store, deps = {}) {
   // React to the store: visibility, opacity and order are state.
   store.on("change:layers", (layers) => {
     layers.forEach((l) => {
+      // Turning a time lapse on turns the others off, here, and that change has
+      // run through this already with the newer list: the rest of this one
+      // would turn them on again.
+      if (store.get().layers !== layers) return;
       const r = recs.get(l.id);
       if (!r) return;
       if (l.visible !== r.visible) setLayerVisible(l.id, l.visible);
