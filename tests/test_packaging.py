@@ -184,9 +184,11 @@ class TestNoThirdPartyImports(unittest.TestCase):
         if path.name in ("_vectorroutes.py", "_vectorlayer.py") and "view" in path.parts:
             return self.ALLOWED | self.VIEW_EXTRA | {"shapely", "pandas", "numpy"}
         # baking reads raster tiles side by side through georest.cog, and
-        # saves photos as WebP; rasterio and Pillow only inside functions
+        # saves photos as WebP; a large vector layer's coordinates are rounded
+        # (it was read through georest.vector, which needs shapely and numpy).
+        # All but concurrent only inside functions
         if path.name == "_bake.py" and "view" in path.parts:
-            return self.ALLOWED | self.VIEW_EXTRA | {"concurrent", "PIL", "rasterio"}
+            return self.ALLOWED | self.VIEW_EXTRA | {"concurrent", "PIL", "rasterio", "shapely", "numpy"}
         # georest.frames turns esri's GeoJSON into DataFrames; it is the one
         # module outside usgs/usfs that may import pandas (inside to_frame).
         if path.name == "frames.py" and path.parent.name == "georest":
