@@ -46,3 +46,26 @@ test("a timelapse turned off while Earth Engine loads is made, and is off", asyn
   assert.equal(engine.timelapse("a")._visible(), false);
   assert.equal(engine.timelapse("b")._visible(), true);
 });
+
+test("turning on one timelapse while another shows leaves the one turned on showing", async () => {
+  const tl = (id, visible) => ({ id, name: id, kind: "tile.timelapse", visible, opacity: 1, viz: {}, timelapse: {},
+    item: ["2020", "2021"].map((y) => ({ label: y, url: `https://tiles.test/${id}/${y}/{z}/{x}/{y}.png` })) });
+  const google = { Size: class {}, Point: class {}, event: { addListener: () => ({ remove() {} }), trigger() {} } };
+  globalThis.document ??= { createElement: () => ({ style: {}, appendChild() {}, remove() {} }) };
+  const store = createStore({ layers: [tl("a", false), tl("b", true)], order: ["b", "a"] });
+  const engine = createLayerEngine(fakeMap(), store, { google });
+  await Promise.all(store.get().layers.map((l) => engine.addLayerToMap(l)));
+  await new Promise((res) => setTimeout(res, 20));
+  const on = () => store.get().layers.filter((l) => l.visible).map((l) => l.id);
+  const loaded = () => store.get().layers.every((l) => l.timelapse.loaded);
+  assert.ok(loaded());
+  assert.deepEqual(on(), ["b"]);
+  const toggle = (id) => store.update((s) => ({ ...s, layers: s.layers.map((l) => (l.id === id ? { ...l, visible: !l.visible } : l)) }), "layer-toggle");
+  for (const id of ["a", "b", "a"]) {
+    toggle(id);
+    assert.deepEqual(on(), [id]);
+    for (const l of store.get().layers) assert.equal(engine.timelapse(l.id)._visible(), l.id === id);
+  }
+  toggle("a");
+  assert.deepEqual(on(), []);
+});
