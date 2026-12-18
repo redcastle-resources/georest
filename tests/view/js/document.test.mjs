@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createStore } from "../../../src/georest/view/static/js/state.js";
 import { createMapApi } from "../../../src/georest/view/static/js/api.js";
-import { applyDocument, documentUrl } from "../../../src/georest/view/static/js/document.js";
+import { applyDocument, besidePage, documentUrl } from "../../../src/georest/view/static/js/document.js";
 
 function setup() {
   const store = createStore();
@@ -25,6 +25,36 @@ const DOC = {
   view: { center: [-105, 40], zoom: 9 },
   commands: [["turnOnInspector"], ["setQueryPrecision", 2, 0.5]],
 };
+
+test("baked tiles in a folder are read from beside the page, not from its <base>", () => {
+  const t = "map_tiles/layer-1/0/{z}/{x}/{y}.png";
+  assert.equal(besidePage(t, "https://h.org/maps/map.html?a=b/c#d"), `https://h.org/maps/${t}`);
+  assert.equal(besidePage(t, "file:///C:/out/map.html"), `file:///C:/out/${t}`);
+  for (const u of ["https://t/{z}/{x}/{y}.png", "/t/{z}/{x}/{y}.png", "data:image/png;base64,AA"]) assert.equal(besidePage(u, "https://h.org/map.html"), u);
+  assert.equal(besidePage(t, undefined), t);
+});
+
+test("a saved page's COG, COG time lapse and tile archive read their tile folder beside the page", () => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, "location");
+  Object.defineProperty(globalThis, "location", { value: { href: "https://h.org/maps/map.html?a=1#b" }, configurable: true });
+  try {
+    const s = setup();
+    const bounds = [-106, 39, -104, 41];
+    const at = (id) => `map_tiles/${id}/{z}/{x}/{y}.png`;
+    applyDocument({ api: s.api }, { geoview: 1, cog: { base: null }, layers: [
+      { id: "c", type: "cog", name: "C", visible: true, viz: {}, source: { id: "C", bounds, baked: { url: at("c"), maxZoom: 9 } } },
+      { id: "t", type: "cog.timelapse", name: "T", visible: true, viz: {}, source: { bounds, frames: [{ label: "2020", id: "T", baked: { url: at("t"), maxZoom: 9 } }] } },
+      { id: "a", type: "tilearchive", name: "A", visible: true, viz: {}, source: { bounds, baked: { url: at("a"), maxZoom: 9 } } },
+    ] }, { notify: s.notify });
+    const [c, t, a] = s.store.get().layers;
+    assert.equal(c.item({ x: 3, y: 5 }, 9), "https://h.org/maps/map_tiles/c/9/3/5.png");
+    assert.equal(t.item[0].url, "https://h.org/maps/map_tiles/t/{z}/{x}/{y}.png");
+    assert.equal(a.item({ x: 3, y: 5 }, 9), "https://h.org/maps/map_tiles/a/9/3/5.png");
+  } finally {
+    if (had) Object.defineProperty(globalThis, "location", had);
+    else delete globalThis.location;
+  }
+});
 
 test("a document's layers, view and commands go through the Map API", () => {
   const s = setup();

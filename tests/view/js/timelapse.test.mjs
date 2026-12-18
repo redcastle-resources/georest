@@ -295,6 +295,58 @@ test("only one timelapse plays: turning one on turns the other timelapses off", 
   assert.equal(s.layer("tl-2").visible, false);
 });
 
+// Two time lapses on one store, each with its own loader and the engine's
+// forwarding of store visibility (layers.js setLayerVisible).
+function setupTwo() {
+  const store = createStore();
+  const tl = (id, visible) => ({ id, name: id, kind: "timelapse", visible, opacity: 1, timelapse: {}, legendOpen: false, error: null });
+  store.set({ layers: [tl("a", false), tl("b", true)], order: ["b", "a"], turnOffLayersWhenTimeLapseIsOn: false });
+  const shown = { a: [], b: [] };
+  const make = (id) => {
+    const fl = fakeLoader();
+    const engine = {
+      store,
+      initFrames() {},
+      setFrameUrl() {},
+      framesReady() {},
+      showFrames: (_, ops) => shown[id].push(ops),
+      jitter() {},
+      fail() {},
+      clearError() {},
+    };
+    const ctl = createTimelapse(engine, store.get().layers.find((l) => l.id === id), { timers: fakeTimers(), loader: fl.loader });
+    let rec = store.get().layers.find((l) => l.id === id).visible;
+    store.on("change:layers", () => {
+      const l = store.get().layers.find((x) => x.id === id);
+      if (l && l.visible !== rec) {
+        rec = l.visible;
+        ctl.setVisible(l.visible);
+      }
+    });
+    return { fl, ctl };
+  };
+  const tls = { a: make("a"), b: make("b") };
+  const setVis = (id, v) =>
+    store.update((st) => ({ ...st, layers: st.layers.map((l) => (l.id === id ? { ...l, visible: v } : l)) }), "toggle");
+  const visible = () => store.get().layers.filter((l) => l.visible).map((l) => l.id);
+  const drawn = (id) => shown[id].length > 0 && shown[id][shown[id].length - 1] !== null;
+  return { tls, setVis, visible, drawn };
+}
+
+for (const first of ["a", "b"]) {
+  test(`two time lapses loading: the one turned on last shows, when ${first === "b" ? "the other" : "it"} loads first`, async () => {
+    const s = setupTwo();
+    s.setVis("a", true); // b was on, both still loading
+    const done = async (id) => {
+      await loaded({ fl: s.tls[id].fl });
+    };
+    await done(first);
+    await done(first === "a" ? "b" : "a");
+    assert.deepEqual(s.visible(), ["a"]);
+    assert.ok(s.drawn("a") && !s.drawn("b"));
+  });
+}
+
 test("a failed frame does not block loading; the row shows the error; refresh retries it", async () => {
   const s = setup();
   s.fl.resolveYears();

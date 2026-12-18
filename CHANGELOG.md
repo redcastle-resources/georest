@@ -6,6 +6,21 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `Map.export_html(filename)` with a COG or a tile archive drew a blank layer, with no message: the tiles go in a folder
+  beside the page, and the page asked for them on jsDelivr, where its `<base>` points for the viewer's files. They
+  are now asked for beside the page.
+- A saved page whose name has a `#`, `?` or `%` (`Survey #1.html`) drew its COG and tile archive layers
+  blank: the browser read the tile folder's name in the URL as a fragment or query. It is escaped in the URL now.
+- A map with two time lapses shown loads both. Adding the second turns the first off, and when that happened while
+  Earth Engine was still loading the first stopped with an error in the console and showed loading for good.
+- Turning on a time lapse while another one further up the list was showing turned both off.
+- Of two time lapses turned on while their frames load, the one turned on last shows. It was the one that
+  finished loading first, so turning one on while the other loaded could leave the other showing.
+- A time lapse's box was 5 px taller than its buttons and sliders: the frame's label had lost its line height. In a
+  narrow pane its sliders now end where the opacity slider does, not 5 px short of it.
+
 ## [0.7.1] - 2026-12-17
 
 ### Fixed

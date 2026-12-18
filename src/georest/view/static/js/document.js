@@ -44,12 +44,19 @@ const withOpacity = (viz, layer) => (typeof layer.opacity === "number" ? { ...vi
 const cogUrl = (base, id) => `${base}/cog/${encodeURIComponent(id)}/{z}/{x}/{y}.png`;
 // A tile an exported page did not bake (it was empty): one transparent pixel.
 export const NO_TILE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+// A folder of baked tiles sits beside the exported page, but the page's <base>
+// points at the viewer's files (jsDelivr), so a relative address would be asked
+// for there. The address, from the page's own.
+export function besidePage(url, page = globalThis.location && globalThis.location.href) {
+  if (!page || /^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(url)) return url;
+  return page.replace(/[?#].*$/, "").replace(/[^/]*$/, "") + url;
+}
 // A COG frame's tiles: baked inline ({"z/x/y": data URI}), baked in a folder
 // (a template), or the view server's.
 function cogFrameUrl(f, base) {
   const b = f.baked;
   if (b && b.tiles) return (c, z) => b.tiles[`${z}/${c.x}/${c.y}`] || NO_TILE;
-  if (b && b.url) return String(b.url);
+  if (b && b.url) return besidePage(String(b.url));
   if (base && f.id) return cogUrl(base, f.id);
   throw new Error("This COG layer's tiles come from georest's view server, which this page cannot reach.");
 }
@@ -59,7 +66,7 @@ const fillTemplate = templateUrl;
 function archiveUrl(src, base) {
   const b = src.baked;
   if (b && b.tiles) return (c, z) => b.tiles[`${z}/${c.x}/${c.y}`] || NO_TILE;
-  if (b && b.url) return templateUrl(String(b.url));
+  if (b && b.url) return templateUrl(besidePage(String(b.url)));
   if (base && src.id) return templateUrl(`${base}/pmtiles/${encodeURIComponent(src.id)}/{z}/{x}/{y}`);
   throw new Error("This tile archive's tiles come from georest's view server, which this page cannot reach.");
 }
