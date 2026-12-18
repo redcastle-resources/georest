@@ -621,7 +621,7 @@ export function createLayerEngine(gmap, store, deps = {}) {
     const r = recs.get(id);
     if (!r) return;
     r.opacity = a;
-    if (r.timelapse) r.tl.render();
+    if (r.timelapse) r.tl && r.tl.render();
     else if (r.dataType) {
       r.opacityTouched = true;
       applyDataStyle(r);
