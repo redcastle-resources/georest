@@ -12,7 +12,7 @@
 // hooks below, and sync() stacks the frames in the timelapse's list slot.
 import { prepareViz, createColorCycle, normVecStyle, vectorClasses } from "./viz.js";
 import { classStyler } from "./vectorclasses.js";
-import { createTimelapse } from "./timelapse.js";
+import { createTimelapse, noteTurnOn, turnOnOrder } from "./timelapse.js";
 import { createTileOverlay, progressOf } from "./tiles.js";
 import { templateUrl } from "./tileframes.js";
 import { createVectorTileOverlay, tileBounds, flatten } from "./vectortiles.js";
@@ -631,6 +631,7 @@ export function createLayerEngine(gmap, store, deps = {}) {
 
   function removeLayer(layer) {
     const r = recs.get(layer.id);
+    turnOnOrder(store).delete(layer.id); // noted while Earth Engine signed in, maybe never made
     if (!r) return;
     recs.delete(layer.id);
     if (r.tl) r.tl.dispose();
@@ -728,8 +729,25 @@ export function createLayerEngine(gmap, store, deps = {}) {
     return { parts: overlay.loadedParts(zoom) || [], displayField: (r.info && r.info.displayField) || null };
   };
 
+  // A time lapse's turn-on order is noted as the store changes, so one turned
+  // on before it is made (while Earth Engine signs in) keeps its place; once
+  // made, the time lapse notes its own.
+  let seenOn = new Map();
+  function noteTurnOns(layers) {
+    const now = new Map();
+    for (const l of layers) {
+      if (!isTimelapse(l)) continue;
+      const r = recs.get(l.id);
+      if (l.visible && seenOn.get(l.id) !== true && !(r && r.tl)) noteTurnOn(store, l.id);
+      now.set(l.id, !!l.visible);
+    }
+    seenOn = now;
+  }
+  noteTurnOns(store.get().layers);
+
   // React to the store: visibility, opacity and order are state.
   store.on("change:layers", (layers) => {
+    if (store.get().layers === layers) noteTurnOns(layers);
     layers.forEach((l) => {
       // Turning a time lapse on turns the others off, here, and that change has
       // run through this already with the newer list: the rest of this one

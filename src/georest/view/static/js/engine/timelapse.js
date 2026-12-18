@@ -125,6 +125,17 @@ export function eeFrameLoader(engine, layer) {
 }
 
 const ROWLESS = ["select", "areaChartOnly"];
+// When each time lapse of a map was last turned on, in order: of two turned
+// on while their frames load, the one turned on last shows, whichever loads first.
+const turnOns = new WeakMap(); // store -> Map(layer id -> n)
+let turnOnCount = 0;
+// A store's turn-on order, {layer id: n}. The layer engine notes a turn-on
+// before the time lapse is made too (while Earth Engine signs in).
+export function turnOnOrder(store) {
+  if (!turnOns.has(store)) turnOns.set(store, new Map());
+  return turnOns.get(store);
+}
+export const noteTurnOn = (store, id) => turnOnOrder(store).set(id, ++turnOnCount);
 
 export function createTimelapse(engine, layer, opts = {}) {
   const store = engine.store;
@@ -135,6 +146,8 @@ export function createTimelapse(engine, layer, opts = {}) {
   // A timelapse added visible, or turned on while its frames load, only
   // records the choice (timelapse-toggle.js INTENT): it shows once loaded.
   let visible = !!layer.visible;
+  const turnedOn = turnOnOrder(store);
+  if (visible && !turnedOn.has(id)) noteTurnOn(store, id);
   let shown = false;
   const failed = new Set();
   let firstError = null;
@@ -252,6 +265,7 @@ export function createTimelapse(engine, layer, opts = {}) {
       on = !!on;
       if (on === visible) return;
       visible = on;
+      if (on) noteTurnOn(store, id);
       if (!st.loaded) return;
       if (on) activate();
       else deactivate();
@@ -306,6 +320,7 @@ export function createTimelapse(engine, layer, opts = {}) {
     render,
     dispose() {
       disposed = true;
+      turnedOn.delete(id);
       clearTimer();
       unsubscribe();
     },
@@ -363,8 +378,14 @@ export function createTimelapse(engine, layer, opts = {}) {
       patch({ loaded: true, failed: [...failed].sort((a, b) => a - b) }, "timelapse-loaded");
       engine.framesReady(id);
       reportFailures();
-      // timelapse-toggle.js reconcile: a choice made while loading applies now.
-      if (visible) activate();
+      // timelapse-toggle.js reconcile: a choice made while loading applies now,
+      // unless another time lapse has been turned on since: that one shows.
+      if (visible) {
+        const mine = turnedOn.get(id) || 0;
+        const later = (l) => l.id !== id && isTimelapse(l) && l.visible && (turnedOn.get(l.id) || 0) > mine;
+        if (store.get().layers.some(later)) setVisibleIn((l) => l.id === id, false, "timelapse-exclusive");
+        else activate();
+      }
     } catch (e) {
       if (!disposed && engine.fail) engine.fail(id, e);
     }
