@@ -618,10 +618,11 @@ def rasters(region=None, resolution=1.0, start=None, end=None, out=None, workers
             started = time.time()
             # each tile is gridded as it arrives and let go: a flight's points are never all in memory
             grid = PointGrid(tr, shape)
-            tiles_read = _each_tile(lambda h: _read_tile(h, bbox, crs, spacing), group["href"], workers)
-            for done, pts in enumerate(tiles_read, 1):
+            done = 0  # counted by hand: enumerate would hold the last tile while the next is read
+            for pts in _each_tile(lambda h: _read_tile(h, bbox, crs, spacing), group["href"], workers):
                 grid.add(pts)
                 del pts
+                done += 1
                 if verbose and len(group) > 1:  # minutes of silence read as a hang
                     print(f"  {label}: {done} of {len(group)} tiles read", flush=True)
             n_points = grid.points

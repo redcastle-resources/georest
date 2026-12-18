@@ -933,3 +933,35 @@ def test_a_flights_tiles_are_gridded_as_they_are_read_not_all_held_at_once(stand
     files = lidar.rasters(REGION, resolution=1.0, out=str(tmp_path), workers=2, verbose=False)
     assert list(files) == ["CO_A_2013"] and files.table["points"].iloc[0] == 12 * len(scene()["x"])
     assert most[0] <= 3, f"{most[0]} tiles' points were held at once"
+
+
+def test_with_one_worker_a_tile_is_let_go_before_the_next_is_read(stand_ins, tmp_path, monkeypatch):
+    """One worker: the tile just gridded is gone before the next is read, so
+    only the one being read is held (the progress count keeps no reference)."""
+    import gc
+    import weakref
+
+    import pandas as pd
+
+    def tiles(region, start=None, end=None):
+        return pd.DataFrame([{"id": f"A_{i}", "collection_label": "CO_A_2013", "datetime": "2013-10-25",
+                              "href": f"https://example.test/a{i}.copc.laz"} for i in range(5)])
+
+    read = lidar._read_tile
+    alive, most = [0], [0]
+
+    def gone():
+        alive[0] -= 1
+
+    def tracked(href, bbox, crs, spacing):
+        gc.collect()
+        pts = {k: np.array(v) for k, v in read(href, bbox, crs, spacing).items()}
+        alive[0] += 1
+        weakref.finalize(pts["x"], gone)
+        most[0] = max(most[0], alive[0])
+        return pts
+
+    monkeypatch.setattr(lidar, "find", tiles)
+    monkeypatch.setattr(lidar, "_read_tile", tracked)
+    lidar.rasters(REGION, resolution=1.0, out=str(tmp_path), workers=1, verbose=True)
+    assert most[0] == 1, f"{most[0]} tiles' points were held at once"

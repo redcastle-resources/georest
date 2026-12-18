@@ -52,7 +52,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `noaa.nws.alerts_geojson(shapes=True)` outlines the forecast zones of alerts that have no polygon (most of them:
   all 17 in California on 2026-12-16), so they are on the map. `undrawn` and `zones_missing` say what is not.
 - `lidar.trees` counted birds and stray returns as trees (279 m in Boulder). Cells over `max_height` (default
-  120 m, just over the tallest tree known) are left out. `lidar.rasters` says which tiles it has read.
+  120 m, just over the tallest tree known) are left out. `lidar.rasters` says how many of a flight's tiles it has read.
 - The skills: an alert is over at `ends` (they showed `expires`, when the message lapses, which for a quarter of
   alerts is before the event starts); the flood map opens at zoom 14, where FEMA starts drawing its zones; lidar
   reads the newest flight, not every one; the fire weather table's UTC times convert without an error.
