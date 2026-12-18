@@ -71,6 +71,7 @@ def test_class_colors_stay_exact(tmp_path):
 
 def test_a_ramp_keeps_every_pixel_in_fewer_bytes(tmp_path):
     from PIL import Image
+
     from georest.view._cogroutes import REGISTRY
     m = mapper()
     m.addLayer(world(tmp_path / "w.tif"), {"min": 0, "max": 40}, "Temperature")
