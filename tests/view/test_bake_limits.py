@@ -312,3 +312,24 @@ def test_a_heavy_vector_layer_leaves_out_its_heaviest_fields(tmp_path):
     assert src["without"] == ["wkt"]  # not "ids", which is heavier still than the rest but was asked for
     kept = src["geojson"]["features"][0]["properties"]
     assert {"road", "speed", "ids"} <= set(kept) and "wkt" not in kept
+
+
+def test_a_world_layer_opened_on_a_neighborhood_is_planned_without_listing_its_tiles(monkeypatch):
+    """A worldwide layer on a map opened on a few blocks is seen at about zoom
+    16, where the world is 4.3 billion tiles: they are counted, never listed."""
+    world, blocks = [-180, -85, 180, 85], [-95.375, 29.755, -95.365, 29.765]
+    listing = _bake.tiles_covering
+
+    def small_lists_only(bounds, z):
+        assert _bake.tile_count(bounds, z) <= 1_000_000, f"listed {_bake.tile_count(bounds, z):,} tiles at zoom {z}"
+        return listing(bounds, z)
+
+    monkeypatch.setattr(_bake, "tiles_covering", small_lists_only)
+    for b in (world, blocks, [-106, 25, -93, 37]):
+        assert [_bake.tile_count(b, z) for z in range(9)] == [len(listing(b, z)) for z in range(9)]
+    assert _bake.tile_count(world, 16) > 4_000_000_000
+    area = _bake._around(world, blocks)
+    assert area is not None and area[0] < blocks[0] < blocks[2] < area[2]
+    layer = {"name": "world", "type": "cog", "source": {"bounds": world, "maxZoom": 18}}
+    plan = _bake._plan_zooms([layer], 4000, blocks)[id(layer)]
+    assert plan[0] == (_bake.extent_zoom(area), area) and any(a is None for z, a in plan)

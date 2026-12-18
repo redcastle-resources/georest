@@ -58,10 +58,19 @@ def tiles_covering(bounds, z) -> list:
     return [(x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)]
 
 
+def tile_count(bounds, z) -> int:
+    """How many tiles ``tiles_covering(bounds, z)`` lists, without listing
+    them: a worldwide layer at zoom 16 is 4.3 billion."""
+    w, s, e, n = bounds
+    x0, y0 = _tile_xy(w, n, z)
+    x1, y1 = _tile_xy(e, s, z)
+    return max(x1 - x0 + 1, 0) * max(y1 - y0 + 1, 0)
+
+
 def extent_zoom(bounds, most=4) -> int:
     """The highest zoom at which bounds fit in ``most`` tiles."""
     z = 0
-    while z < 24 and len(tiles_covering(bounds, z + 1)) <= most:
+    while z < 24 and tile_count(bounds, z + 1) <= most:
         z += 1
     return z
 
@@ -85,7 +94,7 @@ def _around(bounds, view):
     if area[0] >= area[2] or area[1] >= area[3]:
         return None
     z = extent_zoom(area) + 2
-    return None if len(tiles_covering(area, z)) * 2 > len(tiles_covering(bounds, z)) else area
+    return None if tile_count(area, z) * 2 > tile_count(bounds, z) else area
 
 
 #: The most features a served vector layer may put into a saved page.
@@ -373,7 +382,7 @@ def _steps(bounds, low, top, view):
     seen = min(near + 2, top)
     if area is None or seen == first:
         return whole
-    if near == first and len(tiles_covering(bounds, first)) <= 4:
+    if near == first and tile_count(bounds, first) <= 4:
         return [(z, area) for z in range(seen, top + 1)] + whole
     return ([(z, area) for z in range(near, seen + 1)] + [(first, None)]
             + [(z, area) for z in [*range(first + 1, near), *range(seen + 1, top + 1)]] + whole[1:])
@@ -400,10 +409,10 @@ def _plan_zooms(layers, tile_budget, view=None) -> dict:
         low = int(layer["source"].get("minZoom", 0))
         steps = _steps(bounds, low, top, view if wind_top is None else None)
         z0, area0 = steps[0]
-        n0 = len(tiles_covering(area0 or bounds, z0)) * nframes
+        n0 = tile_count(area0 or bounds, z0) * nframes
         while area0 and used + n0 > tile_budget and z0 > max(extent_zoom(area0), low):  # many frames: one zoom less of each
             z0 -= 1
-            n0 = len(tiles_covering(area0, z0)) * nframes
+            n0 = tile_count(area0, z0) * nframes
             steps = [(z0, area0)] + steps
         if archive and used + n0 > tile_budget:
             # an archive that starts deep (imagery from zoom 12) can need
@@ -421,7 +430,7 @@ def _plan_zooms(layers, tile_budget, view=None) -> dict:
         for layer, bounds, steps, nframes in growing:
             while steps:
                 (z, area), steps = steps[0], steps[1:]
-                n = len(tiles_covering(area or bounds, z)) * nframes
+                n = tile_count(area or bounds, z) * nframes
                 if used + n <= tile_budget:
                     plans[id(layer)].append((z, area))
                     used += n
@@ -593,7 +602,7 @@ def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET, max_byte
                     frame["baked"] = {"tiles": w.tiles[fi], "maxZoom": top, **part}
         near = {z: area for z, area in w.done if area is not None}
         whole = [z for z, area in w.done if area is None]
-        count = len(w.tiles) * sum(len(tiles_covering(near[z] if z not in whole else w.bounds, z)) for z in {*near, *whole})
+        count = len(w.tiles) * sum(tile_count(near[z] if z not in whole else w.bounds, z) for z in {*near, *whole})
         said = [f"zooms {min(whole)}-{max(whole)}"] if whole else []
         if near and max(near) > max(whole, default=-1):
             said.append(f"zooms {min(near)}-{max(near)} around where the map opens")
