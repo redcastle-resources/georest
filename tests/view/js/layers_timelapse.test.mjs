@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createStore } from "../../../src/georest/view/static/js/state.js";
 import { createLayerEngine } from "../../../src/georest/view/static/js/engine/layers.js";
+import { turnOnOrder } from "../../../src/georest/view/static/js/engine/timelapse.js";
 
 function fakeMap() {
   const a = [];
@@ -45,6 +46,27 @@ test("a timelapse turned off while Earth Engine loads is made, and is off", asyn
   assert.ok(engine.timelapse("a") && engine.timelapse("b"));
   assert.equal(engine.timelapse("a")._visible(), false);
   assert.equal(engine.timelapse("b")._visible(), true);
+});
+
+test("a timelapse turned on while Earth Engine signs in is the last turned on", async () => {
+  // a and b added visible (adding b turns a off), then a turned on again
+  // before either is made: a was turned on last, though it is made first.
+  const tl = (id, visible = true) => ({ id, name: id, kind: "timelapse", visible, opacity: 1, viz: {}, item: {}, timelapse: {} });
+  const store = createStore();
+  let ready;
+  const loaded = new Promise((res) => (ready = res));
+  const engine = createLayerEngine(fakeMap(), store, { google: {}, ee: never, eeLoader: { isReady: () => false, ensure: () => loaded } });
+  store.set({ layers: [tl("a")], order: ["a"] });
+  const a = engine.addLayerToMap(tl("a"));
+  store.set({ layers: [tl("a", false), tl("b")], order: ["b", "a"] });
+  const b = engine.addLayerToMap(tl("b"));
+  store.set({ layers: [tl("a"), tl("b")], order: ["b", "a"] });
+  ready();
+  await Promise.all([a, b]);
+  const order = turnOnOrder(store);
+  assert.ok(order.get("a") > order.get("b"), JSON.stringify([...order]));
+  engine.removeLayer(tl("a"));
+  assert.equal(order.has("a"), false);
 });
 
 test("turning on one timelapse while another shows leaves the one turned on showing", async () => {
