@@ -28,6 +28,7 @@ import os
 import time
 import warnings
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import quote
 
 #: Tiles baked over all COG layers of one page, at most. Each layer gets its
 #: extent zoom; deeper zooms are added a zoom at a time to every layer, the
@@ -560,7 +561,8 @@ def bake(doc, filename=None, inline=False, tile_budget=COG_TILE_BUDGET, max_byte
     folder = None
     if not inline:
         stem = os.path.splitext(os.path.basename(filename))[0]
-        folder = (os.path.join(os.path.dirname(os.path.abspath(filename)), f"{stem}_tiles"), f"{stem}_tiles")
+        # the page asks for its tiles by URL: a "#", "?" or "%" in the name is escaped there
+        folder = (os.path.join(os.path.dirname(os.path.abspath(filename)), f"{stem}_tiles"), quote(f"{stem}_tiles"))
     plans = _plan_zooms(doc["layers"], tile_budget, view)
     work = []
     for layer in doc["layers"]:

@@ -47,6 +47,17 @@ def test_tiles_are_written_beside_the_page_within_the_budget(tmp_path, lc, capsy
     assert doc["cog"] == {"base": None}
 
 
+def test_a_page_name_with_a_hash_still_finds_its_tiles(tmp_path, lc):
+    """The folder keeps the page's name; the page's URL for it is escaped, so
+    "Survey #1" is not cut at the "#" as a fragment."""
+    m = mapper()
+    m.addLayer(lc, {}, "Land cover")
+    html = m.export_html(str(tmp_path / "Survey #1.html"), tile_budget=20)
+    url = doc_of(html)["layers"][0]["source"]["baked"]["url"]
+    assert url == "Survey%20%231_tiles/layer-1/0/{z}/{x}/{y}.png"
+    assert any(fs for _, _, fs in os.walk(tmp_path / "Survey #1_tiles"))
+
+
 def test_the_exported_page_never_points_at_the_local_server(tmp_path, lc):
     m = mapper()
     m.addLayer(lc)
