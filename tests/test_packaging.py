@@ -211,7 +211,7 @@ class TestNoThirdPartyImports(unittest.TestCase):
         # geeViz only inside functions, for its Earth Engine sign-in when present.
         if "chat" in path.parts:
             return self.ALLOWED | {"geeViz", "google", "litellm", "rich", "prompt_toolkit", "keyring", "platformdirs", "mcp",
-                                   "asyncio", "getpass", "platform", "subprocess", "tomllib", "tomli", "tomli_w",
+                                   "asyncio", "getpass", "platform", "sqlite3", "subprocess", "tomllib", "tomli", "tomli_w",
                                    "shlex", "signal", "textwrap", "string", "concurrent"}
         if "usfs" in path.parts:
             return self.ALLOWED | self.USFS_EXTRA
