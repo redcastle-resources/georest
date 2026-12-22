@@ -37,22 +37,35 @@ def output_dir() -> pathlib.Path:
     return path
 
 
-def _screenshot(path: pathlib.Path) -> bytes | None:
+_NO_PLAYWRIGHT = "A screenshot needs Playwright with Chromium (pip install playwright; playwright install chromium)."
+
+
+def _shoot(path: pathlib.Path) -> bytes:
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 1200, "height": 800})
+        page.goto(path.resolve().as_uri())
+        page.wait_for_timeout(3000)
+        shot = page.screenshot()
+        browser.close()
+        return shot
+
+
+def _screenshot(path: pathlib.Path) -> tuple[bytes | None, str | None]:
+    """(png, None), or (None, why not). Run in its own thread: Playwright's
+    sync API refuses a thread with a running event loop, which is where an
+    MCP server calls its tools."""
     try:
-        from playwright.sync_api import sync_playwright
+        import playwright.sync_api  # noqa: F401
     except ImportError:
-        return None
+        return None, _NO_PLAYWRIGHT
+    import concurrent.futures
     try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch()
-            page = browser.new_page(viewport={"width": 1200, "height": 800})
-            page.goto(path.resolve().as_uri())
-            page.wait_for_timeout(3000)
-            shot = page.screenshot()
-            browser.close()
-            return shot
-    except Exception:  # noqa: BLE001 - no browser installed: the note says so
-        return None
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(_shoot, path).result(timeout=120), None
+    except Exception as exc:  # noqa: BLE001 - the note says why
+        return None, f"No screenshot: {type(exc).__name__}: {exc}. {_NO_PLAYWRIGHT}"
 
 
 def read_output(name: str, base: pathlib.Path | None = None) -> dict:
@@ -82,11 +95,10 @@ def read_output(name: str, base: pathlib.Path | None = None) -> dict:
     if ext in (".html", ".htm"):
         text = path.read_text(encoding="utf-8", errors="replace")
         m = re.search(r"<title[^>]*>(.*?)</title>", text, re.S | re.I)
-        shot = _screenshot(path)
+        shot, why = _screenshot(path)
         return {"type": "html", "name": safe, "title": _html.unescape(m.group(1).strip()) if m else None,
                 "path": str(path), "screenshot_b64": base64.b64encode(shot).decode("ascii") if shot else None,
-                "note": None if shot else "A screenshot needs Playwright with Chromium "
-                                          "(pip install playwright; playwright install chromium)."}
+                "note": why}
     if ext in _TEXT:
         return {"type": "text", "name": safe, "text": path.read_text(encoding="utf-8", errors="replace")}
     return {"type": "file", "name": safe, "path": str(path), "bytes": path.stat().st_size}

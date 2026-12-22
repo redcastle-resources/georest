@@ -50,3 +50,44 @@ def test_credential_report_has_no_values():
     assert report["model"]["configured"]
     assert report["usgs"]["configured"] is False
     assert set(report) >= {"model", "google", "earth_engine", "esri", "earthdata", "usgs", "maps", "s3", "azure"}
+
+
+def test_html_screenshot_works_inside_an_event_loop(tmp_path, monkeypatch):
+    """MCP servers call tools on the event loop's thread, where Playwright's
+    sync API refuses to run (review: Important 6)."""
+    import asyncio
+    import sys
+    import types
+
+    from georest.agentkit import outputs
+
+    class _Ctx:
+        def __enter__(self):
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                return types.SimpleNamespace(chromium=types.SimpleNamespace(launch=lambda: _Browser()))
+            raise RuntimeError("It looks like you are using Playwright Sync API inside the asyncio loop.")
+
+        def __exit__(self, *a):
+            return False
+
+    class _Browser:
+        def new_page(self, **k):
+            return types.SimpleNamespace(goto=lambda u: None, wait_for_timeout=lambda t: None,
+                                         screenshot=lambda: b"PNG")
+
+        def close(self):
+            pass
+
+    fake = types.ModuleType("playwright.sync_api")
+    fake.sync_playwright = _Ctx
+    monkeypatch.setitem(sys.modules, "playwright", types.ModuleType("playwright"))
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", fake)
+    (tmp_path / "map.html").write_text("<title>Map</title>", encoding="utf-8")
+
+    async def call():
+        return outputs.read_output("map.html", tmp_path)
+
+    out = asyncio.run(call())
+    assert out["screenshot_b64"], out["note"]
