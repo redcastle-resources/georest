@@ -207,9 +207,10 @@ class TestNoThirdPartyImports(unittest.TestCase):
         if "agentkit" in path.parts:
             return self.ALLOWED | {"socket", "numpy", "pandas", "PIL", "matplotlib", "platformdirs", "playwright"}
         # chat: the optional chat CLI ("georest[chat]"): ADK, LiteLLM, rich,
-        # prompt_toolkit, keyring and the MCP client, all in that extra.
+        # prompt_toolkit, keyring and the MCP client, all in that extra;
+        # geeViz only inside functions, for its Earth Engine sign-in when present.
         if "chat" in path.parts:
-            return self.ALLOWED | {"google", "litellm", "rich", "prompt_toolkit", "keyring", "platformdirs", "mcp",
+            return self.ALLOWED | {"geeViz", "google", "litellm", "rich", "prompt_toolkit", "keyring", "platformdirs", "mcp",
                                    "asyncio", "getpass", "platform", "subprocess", "tomllib", "tomli", "tomli_w",
                                    "shlex", "signal", "textwrap", "string", "concurrent"}
         if "usfs" in path.parts:
