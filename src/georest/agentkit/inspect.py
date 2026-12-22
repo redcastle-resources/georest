@@ -113,6 +113,22 @@ def gate_ref(ref: Any, allow_local: bool) -> None:
             _gate(str(asset["href"]), allow_local)
 
 
+def _check_catalog_name(s: str) -> None:
+    """UnknownName for ``catalog/collection[/item]`` whose catalog is close to,
+    but not, one georest knows (a path or file name is left alone)."""
+    s = s.strip()
+    parts = s.split("/")
+    if ("://" in s or not 2 <= len(parts) <= 3 or not all(parts) or os.path.exists(s)
+            or "." in parts[-1] or ":" in parts[0]):
+        return
+    names = _catalog_names()
+    if parts[0] in names:
+        return
+    close = did_you_mean(parts[0], names)
+    if close:
+        raise UnknownName(f"no STAC catalog named {parts[0]!r}", close)
+
+
 def _as_row_is_catalog(s: str) -> bool:
     """``catalog/collection[/item]`` naming a catalog georest knows."""
     parts = s.strip().split("/")
@@ -156,9 +172,30 @@ def _raster(info, ref, label: str) -> dict:
             "resolution_m": info.resolution_m, "bands": bands}
 
 
+class UnknownName(ValueError):
+    """A name that is not one of ``choices``; carries close matches."""
+
+    def __init__(self, message: str, did_you_mean: list[str]):
+        super().__init__(message)
+        self.did_you_mean = did_you_mean
+
+
+def _check_collection(catalog: str, collection: str) -> None:
+    """UnknownName when ``catalog`` lists its collections and ``collection`` is not one."""
+    from georest.cloud import stac
+    try:
+        ids = [str(i) for i in stac.collections(catalog)["id"]]
+    except Exception:  # noqa: BLE001 - a catalog that will not list: the read says why
+        return
+    if ids and collection not in ids:
+        raise UnknownName(f"no collection {collection!r} in STAC catalog {catalog!r}", did_you_mean(collection, ids))
+
+
 def _stac_row(row: dict, allow_local: bool) -> dict:
     from georest.cloud import open_asset, stac
     catalog, collection = row.get("catalog"), row.get("collection")
+    if catalog and collection:
+        _check_collection(str(catalog), str(collection))
     item = row.get("id") if row.get("id") not in (None, collection) else None
     out = {"kind": "stac", "title": row.get("title") or item or collection, "source": f"stac:{catalog}",
            "catalog": catalog, "collection": collection, "item": item,
@@ -216,6 +253,8 @@ def _as_row(ref: Any) -> Any:
 
 def _inspect(ref: Any, allow_local: bool) -> dict:
     from georest.view._inputs import classify, is_stac
+    if isinstance(ref, str):
+        _check_catalog_name(ref)
     gate_ref(ref, allow_local)
     ref = _as_row(ref)
     if isinstance(ref, dict) and is_stac(ref):
@@ -271,6 +310,8 @@ def inspect_reference(ref: Any, *, allow_local: bool = False) -> dict:
     try:
         return _clean(_inspect(ref, allow_local))
     except Exception as exc:  # noqa: BLE001 - an agent gets an answer, never a traceback
+        if isinstance(exc, UnknownName):
+            return {"error": str(exc), "accepts": ACCEPTS, "did_you_mean": exc.did_you_mean}
         text = str(ref)
         choices = _catalog_names() if "/" in text and "://" not in text else []
         return {"error": f"{type(exc).__name__}: {exc}", "accepts": ACCEPTS,
