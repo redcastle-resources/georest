@@ -6,6 +6,28 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `georest chat`, a terminal chat with a model of your choice (Gemini, Vertex AI, Anthropic, OpenAI,
+  Ollama or any OpenAI-compatible server) that has georest's MCP tools, with `georest login`,
+  `georest logout`, `georest auth` and `georest help`. Keys go to the system keychain (environment
+  variables win); a model's key never reaches an MCP server. Sessions resume (`--resume`), tools that
+  run code or open a browser ask first, `-p` answers one prompt for scripts, and every mistyped name gets
+  the nearest real one. Install with `pip install "georest[chat]"` (Python 3.11 or newer). geeViz builds
+  `geeviz chat` on it.
+- georest's MCP server has the agent loop geeViz's has, under the same names: `search_datasets`,
+  `inspect_asset`, `search_codebase`, `map_control` (add by reference, check, preview, export, view),
+  `view_output` and `env_info`. `georest-mcp --local` lets them read local files and write outputs.
+- `georest.agentkit`: inspecting any reference (STAC rows, COG, Zarr, NetCDF, GeoParquet, GeoJSON,
+  PMTiles, ArcGIS services, local files), output previews, a checked map session, credential reports
+  and "did you mean", shared by both MCP servers and the chat.
+- The `fia` skill: FIA estimates with their sampling errors, areas of interest, trends and reporting rules.
+
+### Fixed
+
+- The MCP `lcms_summary` accepts short Forest Service names ("Tonto", "Cave Creek") as the LCMS API's
+  full ones.
+
 ## [0.7.1] - 2026-12-17
 
 ### Fixed
