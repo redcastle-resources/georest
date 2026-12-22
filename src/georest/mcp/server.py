@@ -375,16 +375,34 @@ def lcms_summary(product: str = "Land_Cover", state: str = "", county: str = "",
         product: "Land_Cover", "Land_Use" or "Change".
         state, county: A county, by state and county name.
         region, forest, district: Forest Service units; district needs forest.
+            Short names work: "Tonto" and "Cave Creek" are sent as "Tonto
+            National Forest" and "Cave Creek Ranger District" when the API
+            wants those.
         year: One year; or start_year / end_year for a range; neither for all.
 
     Returns:
-        JSON rows of year, class, acres and hectares.
+        JSON rows of year, class, acres and hectares, with the forest and
+        district names the API answered to.
     """
+    # The API knows a unit only by its full name and answers a short one
+    # with "Invalid Summary Area": try the names as given, then the suffixes.
+    def forms(name, suffixes):
+        return [name] + [name + s for s in suffixes if name and not name.lower().endswith(s.lower())]
 
-    df = lcms.lcms_summary(product, state=state, county=county, region=region,
-                           forest=forest, district=district, year=year,
-                           startyear=start_year, endyear=end_year)
-    return answer(records(df), product=product)
+    first = None
+    for f in forms(forest, (" National Forest", " National Forests")):
+        for d in forms(district, (" Ranger District",)):
+            try:
+                df = lcms.lcms_summary(product, state=state, county=county, region=region,
+                                       forest=f, district=d, year=year,
+                                       startyear=start_year, endyear=end_year)
+            except Exception as exc:  # noqa: BLE001 - only an unknown name is retried
+                if "Invalid Summary Area" not in str(exc):
+                    raise
+                first = first or exc
+                continue
+            return answer(records(df), product=product, forest=f, district=d)
+    raise first
 
 
 # ── USGS: water data ───────────────────────────────────────────────────
