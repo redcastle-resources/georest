@@ -108,7 +108,8 @@ def resolve_model(cfg, model: str | None = None):
             raise NotConfigured(_NOT_SET)
         # google-genai reads the key from the environment of this process;
         # MCP servers get an environment of their own without it
-        os.environ["GOOGLE_API_KEY"] = key
+        if not (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")):
+            os.environ["GEMINI_API_KEY"] = key
         os.environ.pop("GOOGLE_GENAI_USE_VERTEXAI", None)
         return name
     if provider == "vertex":
