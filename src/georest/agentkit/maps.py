@@ -65,7 +65,7 @@ class MapSession:
         viz = dict(viz or {})
         note = None
         try:
-            kind, _ = classify(source)
+            kind, value = classify(source)
             if kind == "cog" and isinstance(source, str) and "://" not in source and not os.path.exists(source):
                 raise FileNotFoundError(f"no such file: {source}")
             label = name or (os.path.basename(str(source).rstrip("/")) if isinstance(source, str)
@@ -75,14 +75,16 @@ class MapSession:
             except ValueError as exc:
                 if "no classes" not in str(exc) or kind not in _RASTER or ("min" in viz and "max" in viz):
                     raise
-                lo, hi = self._stretch({"source": source, "kind": kind})
+                lo, hi = self._stretch({"source": value if kind in ("cog", "multidim") else source, "kind": kind})
                 viz = {**viz, "min": lo, "max": hi, "palette": viz.get("palette") or STRETCH_PALETTE}
                 note = (f"No min/max given: stretched to the 2nd-98th percentile in view ({lo:g} to {hi:g}). "
                         "Pass viz to change it.")
                 self._map.addLayer(source, viz, label, visible)
         except Exception as exc:  # noqa: BLE001 - the agent gets the reason
             return {"error": f"{type(exc).__name__}: {exc}"}
-        self._layers.append({"name": label, "source": source, "kind": kind, "viz": viz, "visible": visible})
+        # a row's raster is read from what classify resolved (its url), not the row
+        stored = value if kind in ("cog", "multidim") else source
+        self._layers.append({"name": label, "source": stored, "kind": kind, "viz": viz, "visible": visible})
         out = {"added": label, "kind": kind, "viz": viz}
         if note:
             out["note"] = note

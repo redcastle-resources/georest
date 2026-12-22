@@ -71,3 +71,12 @@ def test_add_continuous_without_viz_stretches(tmp_path_factory):
     assert viz["min"] < viz["max"] and viz["palette"]
     assert out["note"].startswith("No min/max given")
     assert m.preview(tmp_path_factory.mktemp("p")) == ["preview_NDVI.png"]
+
+
+def test_a_search_row_added_as_is_checks_like_its_url(cog):
+    """A row ({"url": ...}) passed as is must check, preview and export like
+    the URL itself (review: Important 5)."""
+    m = MapSession()
+    assert "added" in m.add({"url": cog}, name="row")
+    (layer,) = m.check()
+    assert layer["status"] != "fail", layer
