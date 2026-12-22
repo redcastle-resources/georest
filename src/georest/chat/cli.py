@@ -100,6 +100,9 @@ def _chat(args, prog, profile) -> int:
         print(f'{prog} chat needs its extra: pip install "{"geeViz" if profile == "geeviz" else "georest"}[chat]"',
               file=sys.stderr)
         return 1
+    import warnings
+    # ADK marks features it is still changing; that is for its developers, not a chat
+    warnings.filterwarnings("ignore", message=r"\[EXPERIMENTAL\]")
     from . import agent as chat_agent
     from . import config, login, repl
     cfg = config.Config.load()
