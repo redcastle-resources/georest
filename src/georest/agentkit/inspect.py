@@ -56,16 +56,67 @@ def _public_https(url: str) -> None:
 
 
 def _gate(ref: str, allow_local: bool) -> None:
-    """Refuse local paths and non-public URLs unless ``allow_local``."""
-    scheme = urllib.parse.urlparse(ref).scheme.lower()
+    """Refuse anything but a public https URL unless ``allow_local``.
+
+    A hosted server refuses local paths, GDAL ``/vsi`` paths, plain http,
+    non-public addresses and object stores (``gs://``, ``s3://``, ...), which
+    it would read with its own credentials: give a bucket's public https URL.
+    """
+    if allow_local:
+        return
+    s = ref.strip()
+    if s.lower().startswith("/vsi"):
+        raise ValueError("GDAL /vsi paths are read only by a local server (georest-mcp --local)")
+    scheme = urllib.parse.urlparse(s).scheme.lower()
     if scheme in ("http", "https"):
-        if not allow_local:
-            _public_https(ref)
+        _public_https(s)
         return
     if scheme in _REMOTE_SCHEMES[2:]:
-        return  # object stores: read with the server's own store credentials
-    if not allow_local:
-        raise ValueError("local paths are read only by a local server (georest-mcp --local)")
+        raise ValueError(f"a hosted server reads public https:// URLs only; give the {scheme}:// object's https URL")
+    raise ValueError("local paths are read only by a local server (georest-mcp --local)")
+
+
+_URL_KEYS = ("url", "data_url", "href")
+
+
+def gate_ref(ref: Any, allow_local: bool) -> None:
+    """Raise ValueError unless a hosted server may read ``ref``.
+
+    ``ref`` is a string, a JSON object string, or a row (dict): its ``url``,
+    ``data_url`` and ``href``, a STAC ``catalog`` given as a URL, and every
+    asset ``href`` are each checked. A catalog given by name (``earth-search``)
+    is georest's own and passes. ``allow_local`` (a local server) passes all.
+    """
+    if allow_local:
+        return
+    if isinstance(ref, str) and ref.strip().startswith("{"):
+        try:
+            ref = json.loads(ref)
+        except ValueError:
+            pass
+    if hasattr(ref, "to_dict") and not isinstance(ref, dict):
+        ref = ref.to_dict()
+    if isinstance(ref, str):
+        if "://" in ref or ref.strip().lower().startswith("/vsi") or not _as_row_is_catalog(ref):
+            _gate(ref, allow_local)
+        return
+    if not isinstance(ref, dict):
+        raise ValueError(f"cannot read a {type(ref).__name__}")
+    for key in _URL_KEYS:
+        if ref.get(key):
+            _gate(str(ref[key]), allow_local)
+    catalog = ref.get("catalog")
+    if isinstance(catalog, str) and ("://" in catalog or "/" in catalog or "\\" in catalog):
+        _gate(catalog, allow_local)
+    for asset in (ref.get("assets") or {}).values() if isinstance(ref.get("assets"), dict) else ():
+        if isinstance(asset, dict) and asset.get("href"):
+            _gate(str(asset["href"]), allow_local)
+
+
+def _as_row_is_catalog(s: str) -> bool:
+    """``catalog/collection[/item]`` naming a catalog georest knows."""
+    parts = s.strip().split("/")
+    return 2 <= len(parts) <= 3 and all(parts) and parts[0] in _catalog_names()
 
 
 def _clean(v: Any) -> Any:
@@ -165,6 +216,7 @@ def _as_row(ref: Any) -> Any:
 
 def _inspect(ref: Any, allow_local: bool) -> dict:
     from georest.view._inputs import classify, is_stac
+    gate_ref(ref, allow_local)
     ref = _as_row(ref)
     if isinstance(ref, dict) and is_stac(ref):
         return _stac_row(ref, allow_local)

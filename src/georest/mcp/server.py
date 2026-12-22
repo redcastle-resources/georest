@@ -62,7 +62,7 @@ import georest
 from georest import discover
 from georest import skills as georest_skills
 from georest.agentkit import codeindex, credentials, outputs, suggest
-from georest.agentkit.inspect import _gate, inspect_reference
+from georest.agentkit.inspect import _gate, gate_ref, inspect_reference
 from georest.agentkit.maps import MapSession
 # what agentkit reads with, imported now: a first-time import on a tool's
 # call path loses that call's reply (see the note above)
@@ -1017,10 +1017,9 @@ def map_control(action: str = "layers", source: Optional[str] = None, viz: Optio
         if source is None:
             return dumps({"error": "add needs a source"})
         src: Any = source
+        gate_ref(source, LOCAL)
         if isinstance(source, str) and source.strip().startswith("{"):
             src = json.loads(source)
-        elif isinstance(source, str):
-            _gate(source, LOCAL)
         return dumps(m.add(src, viz=viz, name=name, visible=visible))
     if action == "layers":
         return dumps({"layers": m.layers()})
