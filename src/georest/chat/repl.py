@@ -40,7 +40,7 @@ class Chat:
 
     def __init__(self, agent, config, *, approve: str = "ask", open_maps: bool = False, console=None,
                  input_fn=None, db_path=None, session_id: str | None = None, app_name: str = "georest",
-                 profile: str = "georest", warnings=()):
+                 profile: str = "georest", warnings=(), redactor=None):
         from google.adk.apps import App
         from google.adk.apps.app import EventsCompactionConfig
         from google.adk.runners import Runner
@@ -59,6 +59,9 @@ class Chat:
         self.pending: list = []
         self._turn = None
         self.warnings = list(warnings)
+        from .redact import secrets_redactor
+        #: masks every known secret in what the chat prints (the log filter shares it)
+        self.redactor = secrets_redactor(redactor)
         if db_path is None:
             from .agent import data_dir
             db_path = data_dir() / "sessions.db"
@@ -196,13 +199,14 @@ class Chat:
             async for event in self.runner.run_async(user_id=USER_ID, session_id=self.session_id,
                                                      new_message=message):
                 if event.error_message:
-                    self.console.print(f"[red]{event.error_code or 'error'}: {event.error_message}[/red]")
+                    self.console.print(f"[red]{event.error_code or 'error'}: "
+                                       f"{self.redactor.redact(event.error_message)}[/red]")
                 if event.author == "user" or event.partial or not event.content or not event.content.parts:
                     continue
                 for part in event.content.parts:
                     if part.text and not getattr(part, "thought", False):
                         answer.append(part.text)
-                        render.markdown(self.console, part.text)
+                        render.markdown(self.console, self.redactor.redact(part.text))
         except asyncio.CancelledError:
             current = asyncio.current_task()
             if current is not None and hasattr(current, "uncancel"):
@@ -211,7 +215,7 @@ class Chat:
             await self._answer_dangling_calls()
             return ""
         except Exception as exc:  # noqa: BLE001 - a model or tool failure ends the turn, not the chat
-            self.console.print(f"[red]{type(exc).__name__}: {exc}[/red]")
+            self.console.print(f"[red]{type(exc).__name__}: {self.redactor.redact(exc)}[/red]")
             return ""
         return "\n".join(answer)
 
@@ -380,6 +384,9 @@ class Chat:
     def cmd_login(self, arg):
         from . import login
         code = login.login(arg or None, prompt=self._ask)
+        if code == 0:
+            from .redact import secrets_redactor
+            secrets_redactor(self.redactor)  # mask the new key from now on
         if code == 0 and (arg or "model") == "model":
             from . import config as _config
             self.config = _config.Config.load()

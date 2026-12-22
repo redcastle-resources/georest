@@ -212,3 +212,36 @@ def test_approval_is_asked_on_the_event_loop_not_in_a_thread(tmp_path):
 
     assert asyncio.run(chat._before_tool(Tool(), {"code": "1"}, None)) is None
     assert threads == [True]
+
+
+def _failing_runner(chat, message):
+    async def run_async(**kw):
+        raise RuntimeError(message)
+        yield  # an async generator
+
+    chat.runner.run_async = run_async
+
+
+def test_an_error_that_echoes_a_key_is_printed_masked(tmp_path, monkeypatch):
+    """Errors print to the terminal: they go through the redactor too (review: Important 9)."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-0123456789")
+    chat, _, out = make_chat(tmp_path, [])
+    _failing_runner(chat, "401 invalid x-api-key sk-ant-test-0123456789")
+    asyncio.run(chat.ask("hi"))
+    assert "sk-ant-test-0123456789" not in out.getvalue()
+    assert "****" in out.getvalue()
+
+
+def test_a_key_signed_in_mid_chat_is_masked_after(tmp_path, monkeypatch):
+    from georest.chat import login
+
+    def fake_login(target, prompt=None, **kw):
+        monkeypatch.setenv("EARTHDATA_TOKEN", "edl-token-abcdef123456")
+        return 0
+
+    monkeypatch.setattr(login, "login", fake_login)
+    chat, _, out = make_chat(tmp_path, [])
+    chat.cmd_login("earthdata")
+    _failing_runner(chat, "refused edl-token-abcdef123456")
+    asyncio.run(chat.ask("hi"))
+    assert "edl-token-abcdef123456" not in out.getvalue()

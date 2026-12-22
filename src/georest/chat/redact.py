@@ -39,6 +39,20 @@ class Redactor:
         return text
 
 
+def secrets_redactor(redactor: Redactor | None = None) -> Redactor:
+    """``redactor`` (or a new one) holding every secret set now: the env
+    variables and keychain entries in :data:`config.SECRETS`, and
+    ``GOOGLE_API_KEY``. Call again after a sign-in to add the new key."""
+    import os
+
+    from . import config
+    r = redactor if redactor is not None else Redactor()
+    for name in config.SECRETS:
+        r.add(config.get_secret(name)[0])
+    r.add(os.environ.get("GOOGLE_API_KEY"))
+    return r
+
+
 _previous_factory = None
 
 

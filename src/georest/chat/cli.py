@@ -81,10 +81,8 @@ def subparser(parser, name):
 
 
 def _secrets_redactor():
-    from . import config
-    from .redact import Redactor, install_log_filter
-    values = [config.get_secret(n)[0] for n in config.SECRETS] + [os.environ.get("GOOGLE_API_KEY")]
-    r = Redactor(v for v in values if v)
+    from .redact import install_log_filter, secrets_redactor
+    r = secrets_redactor()
     install_log_filter(r)
     return r
 
@@ -124,7 +122,7 @@ def _chat(args, prog, profile) -> int:
         row = next((r for r in login.auth_status(check=False) if r["target"] == target), None)
         if row and not row["configured"] and not (args.no_geeviz and target == "google"):
             print(f"Not signed in to {target}: some tools will fail. Run `{prog} login {target}`.", file=sys.stderr)
-    _secrets_redactor()
+    redactor = _secrets_redactor()
     data = chat_agent.data_dir()
     if args.resume:
         db = data / "sessions.db"
@@ -140,7 +138,7 @@ def _chat(args, prog, profile) -> int:
         return repl.run_once(args.prompt, cfg, servers=servers, model=args.model, approve=approve, profile=profile)
     agent, warnings = chat_agent.build_agent(cfg, servers, model=args.model, name=profile)
     chat = repl.Chat(agent, cfg, approve=approve, open_maps=args.open_maps, session_id=sid, profile=profile,
-                     app_name=profile, warnings=warnings)
+                     app_name=profile, warnings=warnings, redactor=redactor)
     chat._resumed = session_id is not None  # noqa: SLF001
     try:
         return asyncio.run(chat.run())
