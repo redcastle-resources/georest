@@ -14,7 +14,9 @@ import asyncio
 import json
 import os
 import pathlib
+import signal
 import sys
+import threading
 import uuid
 
 from georest.agentkit.suggest import unknown
@@ -55,6 +57,7 @@ class Chat:
         self.always: set = set()
         self.calls: list = []
         self.pending: list = []
+        self._turn = None
         self.warnings = list(warnings)
         if db_path is None:
             from .agent import data_dir
@@ -76,28 +79,67 @@ class Chat:
             return "n"
         return input(prompt)
 
-    def approve(self, tool_name: str, args: dict) -> bool:
-        """Whether ``tool_name`` may run with ``args``; asks when it must."""
-        if not _needs_approval(tool_name, args) or self.approve_mode == "auto" or tool_name in self.always:
-            return True
+    async def _ask_async(self, prompt: str) -> str:
+        """The approval prompt, read on the event loop: a prompt in a worker
+        thread would outlive a cancelled turn and take the next line typed."""
+        if self.input_fn is not None:
+            return self.input_fn(prompt)
+        if not sys.stdin.isatty():
+            return "n"
+        from prompt_toolkit import PromptSession
+        try:
+            return await PromptSession().prompt_async(prompt)
+        except (KeyboardInterrupt, EOFError):
+            task = asyncio.current_task()
+            if task is not None:
+                task.cancel()  # Ctrl+C at the prompt cancels the turn
+            raise asyncio.CancelledError from None
+
+    _ALLOW = "Allow? [y]es / [n]o / [a]lways for this tool: "
+
+    def _show_request(self, tool_name: str, args: dict) -> None:
         self.console.print(f"[yellow]{tool_name}[/yellow] wants to run:")
         if "code" in (args or {}):
             render.code_block(self.console, str(args["code"]))
         else:
             self.console.print(json.dumps(args, indent=2, default=str))
-        while True:
-            answer = (self._ask("Allow? [y]es / [n]o / [a]lways for this tool: ") or "").strip().lower()
-            if answer in ("y", "yes"):
-                return True
-            if answer in ("n", "no", ""):
-                return False
-            if answer in ("a", "always"):
-                self.always.add(tool_name)
-                return True
-            self.console.print("Answer y, n or a.")
+
+    def _answer(self, tool_name: str, answer: str) -> bool | None:
+        """True or False for an answer, None to ask again."""
+        answer = (answer or "").strip().lower()
+        if answer in ("y", "yes"):
+            return True
+        if answer in ("n", "no", ""):
+            return False
+        if answer in ("a", "always"):
+            self.always.add(tool_name)
+            return True
+        self.console.print("Answer y, n or a.")
+        return None
+
+    def _asks(self, tool_name: str, args: dict) -> bool:
+        return _needs_approval(tool_name, args) and self.approve_mode != "auto" and tool_name not in self.always
+
+    def approve(self, tool_name: str, args: dict) -> bool:
+        """Whether ``tool_name`` may run with ``args``; asks when it must."""
+        if not self._asks(tool_name, args):
+            return True
+        self._show_request(tool_name, args)
+        while (verdict := self._answer(tool_name, self._ask(self._ALLOW))) is None:
+            pass
+        return verdict
+
+    async def approve_async(self, tool_name: str, args: dict) -> bool:
+        """:meth:`approve`, asking on the event loop."""
+        if not self._asks(tool_name, args):
+            return True
+        self._show_request(tool_name, args)
+        while (verdict := self._answer(tool_name, await self._ask_async(self._ALLOW))) is None:
+            pass
+        return verdict
 
     async def _before_tool(self, tool, args, tool_context):
-        if await asyncio.to_thread(self.approve, tool.name, args):
+        if await self.approve_async(tool.name, args):
             self.calls.append({"name": tool.name, "args": dict(args or {}), "result": None})
             self.console.print(render.tool_line(len(self.calls), tool.name, args))
             return None
@@ -203,6 +245,33 @@ class Chat:
         if self._resumed:
             await self._print_history()
         read = self._reader()
+        previous = self._install_sigint()
+        try:
+            return await self._loop(read)
+        finally:
+            if previous is not None:
+                signal.signal(signal.SIGINT, previous)
+
+    def _install_sigint(self):
+        """Ctrl+C cancels the running turn, every time. asyncio.run's own
+        handler cancels only once, then ends the program."""
+        if threading.current_thread() is not threading.main_thread():
+            return None
+        loop = asyncio.get_running_loop()
+
+        def on_sigint(signum, frame):
+            turn = self._turn
+            if turn is not None and not turn.done():
+                loop.call_soon_threadsafe(turn.cancel)
+            else:
+                raise KeyboardInterrupt
+
+        try:
+            return signal.signal(signal.SIGINT, on_sigint)
+        except ValueError:
+            return None
+
+    async def _loop(self, read) -> int:
         interrupted = False
         while True:
             if self.pending:
@@ -226,7 +295,7 @@ class Chat:
                 if not self.handle_slash(line):
                     return 0
                 continue
-            turn = asyncio.create_task(self.ask(line))
+            turn = self._turn = asyncio.create_task(self.ask(line))
             try:
                 await asyncio.shield(turn)
             except (KeyboardInterrupt, asyncio.CancelledError):

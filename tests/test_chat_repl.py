@@ -168,3 +168,47 @@ def test_cancel_during_a_tool_answers_the_call(tmp_path):
     calls = [p.function_call.id for c in contents for p in c.parts if p.function_call]
     responses = [p.function_response.id for c in contents for p in c.parts if p.function_response]
     assert calls and set(calls) <= set(responses)
+
+
+def test_every_ctrl_c_cancels_its_turn_and_the_chat_goes_on(tmp_path):
+    """asyncio.run raises KeyboardInterrupt from the second SIGINT on: the
+    chat must cancel each turn, however many (review: Important 2)."""
+    import signal
+
+    chat, _, _ = make_chat(tmp_path, [], answers=["q1", "q2", "q3", "/exit"])
+    cancelled = []
+
+    async def slow(text):
+        asyncio.get_running_loop().call_later(0.05, signal.raise_signal, signal.SIGINT)
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            asyncio.current_task().uncancel()
+            cancelled.append(text)
+        return ""
+
+    chat.ask = slow
+    assert asyncio.run(chat.run()) == 0
+    assert cancelled == ["q1", "q2", "q3"]
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+
+
+def test_approval_is_asked_on_the_event_loop_not_in_a_thread(tmp_path):
+    """An approval prompt in a worker thread outlives a cancelled turn and
+    steals the next line typed (review: Important 3)."""
+    import threading
+
+    chat, _, _ = make_chat(tmp_path, [])
+    threads = []
+
+    def answer(prompt):
+        threads.append(threading.current_thread() is threading.main_thread())
+        return "y"
+
+    chat.input_fn = answer
+
+    class Tool:
+        name = "run_code"
+
+    assert asyncio.run(chat._before_tool(Tool(), {"code": "1"}, None)) is None
+    assert threads == [True]
