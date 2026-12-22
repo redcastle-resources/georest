@@ -203,9 +203,10 @@ class TestNoThirdPartyImports(unittest.TestCase):
         # agentkit: what agents need around georest (inspect, map checks and
         # previews, output previews). Reads with georest's own readers (numpy,
         # pandas, PIL come with them); matplotlib and playwright only inside
-        # functions, when present; platformdirs for the output folder.
+        # functions, when present; platformdirs for the output folder; concurrent
+        # (stdlib) runs the HTML screenshot off the event loop.
         if "agentkit" in path.parts:
-            return self.ALLOWED | {"socket", "numpy", "pandas", "PIL", "matplotlib", "platformdirs", "playwright"}
+            return self.ALLOWED | {"socket", "numpy", "pandas", "PIL", "matplotlib", "platformdirs", "playwright", "concurrent"}
         # chat: the optional chat CLI ("georest[chat]"): ADK, LiteLLM, rich,
         # prompt_toolkit, keyring and the MCP client, all in that extra;
         # geeViz only inside functions, for its Earth Engine sign-in when present.
