@@ -199,7 +199,19 @@ class TestNoThirdPartyImports(unittest.TestCase):
         # georest.mcp is the optional MCP server ("georest[mcp]"): it may use
         # the mcp SDK, and pandas through the clients it wraps.
         if "mcp" in path.parts:
-            return self.ALLOWED | {"mcp", "pandas", "functools", "ipaddress", "socket"}
+            return self.ALLOWED | {"mcp", "pandas", "functools", "ipaddress", "socket", "platform"}
+        # agentkit: what agents need around georest (inspect, map checks and
+        # previews, output previews). Reads with georest's own readers (numpy,
+        # pandas, PIL come with them); matplotlib and playwright only inside
+        # functions, when present; platformdirs for the output folder.
+        if "agentkit" in path.parts:
+            return self.ALLOWED | {"socket", "numpy", "pandas", "PIL", "matplotlib", "platformdirs", "playwright"}
+        # chat: the optional chat CLI ("georest[chat]"): ADK, LiteLLM, rich,
+        # prompt_toolkit, keyring and the MCP client, all in that extra.
+        if "chat" in path.parts:
+            return self.ALLOWED | {"google", "litellm", "rich", "prompt_toolkit", "keyring", "platformdirs", "mcp",
+                                   "asyncio", "getpass", "platform", "subprocess", "tomllib", "tomli", "tomli_w",
+                                   "shlex", "signal", "textwrap", "string", "concurrent"}
         if "usfs" in path.parts:
             return self.ALLOWED | self.USFS_EXTRA
         if "usgs" in path.parts:

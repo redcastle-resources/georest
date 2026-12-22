@@ -6,6 +6,14 @@ fields, and the exact calls that map it and read it.
 directory hit) or a raw reference (a URL, a ``catalog/collection[/item]``
 string, a local path) and never raises: a reference it cannot open comes back
 as ``{"error", "accepts", "did_you_mean"}``.
+
+Copyright 2026 Ryan Rock and Ian Housman
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
 """
 from __future__ import annotations
 
