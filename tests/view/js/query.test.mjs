@@ -367,3 +367,33 @@ test("seriesResult: labels that collide fall back to hours and minutes, so hourl
   const yearly = { ...out, labels: ["2019", "2020", "2021"] };
   assert.deepEqual(seriesResult({ id: "l", name: "T" }, {}, yearly, PT, null, "YYYY").data.x, ["2019", "2020", "2021"]);
 });
+
+// A class map styled by min, max and palette, named by a queryDict (as
+// geeViz's MTBS example): each class gets its palette color, as drawn.
+const MTBS_VIZ = {
+  min: 1,
+  max: 6,
+  palette: ["006400", "7fffd4", "ffff00", "ff0000", "7fff00", "ffffff"],
+  classLegendDict: { "1 Unburned to Low": "006400", "3 Moderate": "ffff00" },
+  queryDict: { 1: "Unburned to Low", 2: "Low", 3: "Moderate", 4: "High", 5: "Increased Greenness", 6: "Non-Processing Area Mask" },
+};
+
+test("imageResult: a queryDict class on a min/max palette gets its drawn color", () => {
+  const r = imageResult({ id: "m", name: "MTBS" }, MTBS_VIZ, { "Burn Severity": 3 }, PT);
+  assert.deepEqual(r.data.bands[0], { band: "Burn Severity", value: 3, display: "3", label: "Moderate", color: "#ffff00" });
+  const top = imageResult({ id: "m", name: "MTBS" }, { ...MTBS_VIZ, palette: MTBS_VIZ.palette.join(",") }, { "Burn Severity": 6 }, PT);
+  assert.equal(top.data.bands[0].color, "#ffffff");
+});
+
+test("imageResult: a class between palette stops gets the interpolated color", () => {
+  const viz = { min: 0, max: 2, palette: ["000000", "ffffff"], queryDict: { 1: "Middle" } };
+  const r = imageResult({ id: "m", name: "M" }, viz, { b: 1 }, PT);
+  assert.equal(r.data.bands[0].color, "#808080");
+});
+
+test("imageResult: a value with no class name gets no palette color", () => {
+  const r = imageResult({ id: "m", name: "MTBS" }, MTBS_VIZ, { "Burn Severity": 9 }, PT);
+  assert.equal(r.data.bands[0].color, null);
+  const plain = imageResult({ id: "c", name: "NDVI" }, { min: 0, max: 6, palette: MTBS_VIZ.palette }, { NDVI: 3 }, PT);
+  assert.equal(plain.data.bands[0].color, null);
+});
