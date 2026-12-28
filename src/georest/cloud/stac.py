@@ -205,12 +205,24 @@ def _interval(collection: dict) -> tuple[str | None, str | None]:
     return start or None, end or None
 
 
+def _stays_on_the_web(current: str, url: str) -> str:
+    """``url``, a next-page link from the page at ``current``. A web catalog
+    whose next link is not a web address (``file:``, ``ftp:``) is refused
+    rather than followed: urllib would open a local file and quote it back."""
+    web = ("http", "https")
+    if (urllib.parse.urlsplit(current).scheme.lower() in web
+            and urllib.parse.urlsplit(url).scheme.lower() not in web):
+        raise ValueError(f"the catalog's next-page link is not a web address "
+                         f"({urllib.parse.urlsplit(url).scheme or 'a local path'}:); not followed")
+    return url
+
+
 def _next_url(page: dict, current: str) -> str | None:
     """The URL of the next page of a list, if the server sent a GET ``next`` link."""
     for link in page.get("links") or []:
         if link.get("rel") == "next" and str(link.get("method", "GET")).upper() == "GET" \
                 and link.get("href"):
-            return urllib.parse.urljoin(current, link["href"])
+            return _stays_on_the_web(current, urllib.parse.urljoin(current, link["href"]))
     return None
 
 
@@ -675,7 +687,7 @@ def _next_request(page: dict, current: str, body: dict) -> tuple[str, str, dict 
     for link in page.get("links") or []:
         if link.get("rel") != "next" or not link.get("href"):
             continue
-        url = urllib.parse.urljoin(current, link["href"])
+        url = _stays_on_the_web(current, urllib.parse.urljoin(current, link["href"]))
         if str(link.get("method", "GET")).upper() == "POST":
             nxt = link.get("body")
             if not isinstance(nxt, dict):

@@ -12,9 +12,10 @@ You may obtain a copy of the License at
 from __future__ import annotations
 
 import heapq
-import ipaddress
 import urllib.parse
 import warnings
+
+from .._address import public_ip
 
 #: documents fetched in one walk, at most
 PAGE_BUDGET = 200
@@ -50,10 +51,10 @@ def not_public(url):
     if not host or host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
         return "it names this machine or a local network"
     try:
-        ip = ipaddress.ip_address(host)
+        public = public_ip(host)
     except ValueError:
-        return None
-    if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+        return None  # a name, not an address
+    if not public:
         return "it is a private or internal address"
     return None
 

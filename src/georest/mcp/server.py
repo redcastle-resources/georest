@@ -20,9 +20,10 @@ Design rules, which the tests hold it to:
 - **Public URLs only.** Tools that take a service URL accept only ``https``
   addresses that resolve to public IP addresses, so a hosted server cannot
   be pointed at its own network or a cloud metadata endpoint. Unless the
-  server runs ``--local``, every connection it makes is held to the same
-  rule where it is made, redirects and follow-on links included, and urllib
-  opens web addresses only (``_network``).
+  server runs ``--local``, every connection Python makes in it is held to
+  the same rule where it is made, redirects and follow-on links included,
+  and urllib opens web addresses only. GDAL's own reads (``/vsicurl/``) are
+  outside that check; ``_network`` says what is and is not covered.
 - **No secrets in tool schemas.** The USGS API key is read from
   ``USGS_API_KEY`` in the server's environment; ArcGIS sign-in, when needed,
   is done once with ``georest-login`` in a terminal.
@@ -202,6 +203,19 @@ def tool(fn):
     return mcp.tool(annotations=_READ_ONLY)(_safe(fn))
 
 
+def _refused(exc: BaseException):
+    """The network check's refusal behind ``exc`` (urllib wraps it in a
+    URLError, and callers may chain it), or None."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, _network.Refused):
+            return exc
+        seen.add(id(exc))
+        reason = getattr(exc, "reason", None)
+        exc = reason if isinstance(reason, BaseException) else (exc.__cause__ or exc.__context__)
+    return None
+
+
 def _safe(fn):
     """``fn`` with its failures returned as ``{"error": ...}``."""
     @functools.wraps(fn)
@@ -212,6 +226,12 @@ def _safe(fn):
             return dumps({"error": f"{type(exc).__name__}: {exc}",
                           "hint": "Check the arguments; the message names the problem."})
         except Exception as exc:  # upstream outages, HTTP errors
+            refused = _refused(exc)
+            if refused is not None:
+                return dumps({"error": str(refused),
+                              "hint": "This server reaches public web addresses only, and this "
+                                      "address (or one a service redirected or linked to) is "
+                                      "not one. Retrying will not help."})
             return dumps({"error": f"{type(exc).__name__}: {exc}",
                           "hint": "The upstream service failed or refused the request; "
                                   "retry later or narrow the query."})

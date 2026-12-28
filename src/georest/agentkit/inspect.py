@@ -17,13 +17,13 @@ You may obtain a copy of the License at
 """
 from __future__ import annotations
 
-import ipaddress
 import json
 import os
 import socket
 import urllib.parse
 from typing import Any
 
+from .._address import public_ip
 from .suggest import did_you_mean
 
 #: What inspect_reference opens, for error messages.
@@ -49,9 +49,7 @@ def _public_https(url: str) -> None:
     except socket.gaierror as exc:
         raise ValueError(f"cannot resolve {parsed.hostname}: {exc}") from None
     for info in infos:
-        ip = ipaddress.ip_address(info[4][0].split("%")[0])
-        if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
-                or ip.is_multicast or ip.is_unspecified):
+        if not public_ip(info[4][0]):
             raise ValueError(f"{parsed.hostname} is not a public address")
 
 
