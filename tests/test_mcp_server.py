@@ -259,7 +259,27 @@ class StacTools(unittest.TestCase):
         with mock.patch.object(server.stac, "collections", return_value=df) as listing:
             got = call("stac_collections", catalog="nasa-lpcloud", query="hls", max_items=20)
         self.assertTrue(got["truncated"])
-        listing.assert_called_once_with("nasa-lpcloud", "hls", max_items=20)
+        listing.assert_called_once_with("nasa-lpcloud", "hls", max_items=server._QUERY_SCAN)
+
+    def test_a_query_is_looked_for_in_the_whole_catalog_not_the_first_few(self):
+        # Asking for 5 matches used to fetch 5 collections and filter those:
+        # a word in none of them came back as count 0.
+        import pandas as pd
+
+        def listing(catalog, query, max_items):
+            every = pd.DataFrame({"catalog": ["pc"] * 300, "id": [f"c{i}" for i in range(300)]})
+            df = every.head(max_items)
+            df = df[df["id"].str.startswith("c29")] if query else df
+            df.attrs.update({"truncated": max_items < 300, "catalog": "planetary-computer"})
+            return df
+
+        with mock.patch.object(server.stac, "collections", side_effect=listing):
+            got = call("stac_collections", catalog="planetary-computer", query="c29", max_items=5)
+            self.assertEqual([r["id"] for r in got["rows"]], ["c29", "c290", "c291", "c292", "c293"])
+            self.assertTrue(got["truncated"])  # 11 matched; 5 shown
+            got = call("stac_collections", catalog="planetary-computer", max_items=5)
+            self.assertEqual(len(got["rows"]), 5)  # no query: fetch only what is shown
+            self.assertTrue(got["truncated"])
 
     def test_assets_come_back_unsigned_with_access(self):
         import pandas as pd
