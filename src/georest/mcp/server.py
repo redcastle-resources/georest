@@ -19,7 +19,10 @@ Design rules, which the tests hold it to:
   what to change, never as a traceback, so the model can correct and retry.
 - **Public URLs only.** Tools that take a service URL accept only ``https``
   addresses that resolve to public IP addresses, so a hosted server cannot
-  be pointed at its own network or a cloud metadata endpoint.
+  be pointed at its own network or a cloud metadata endpoint. Unless the
+  server runs ``--local``, every connection it makes is held to the same
+  rule where it is made, redirects and follow-on links included, and urllib
+  opens web addresses only (``_network``).
 - **No secrets in tool schemas.** The USGS API key is read from
   ``USGS_API_KEY`` in the server's environment; ArcGIS sign-in, when needed,
   is done once with ``georest-login`` in a terminal.
@@ -38,7 +41,6 @@ from __future__ import annotations
 import argparse
 import base64
 import functools
-import ipaddress
 import json
 import math
 import os
@@ -57,6 +59,8 @@ import pandas as pd
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.fastmcp.resources import TextResource
 from mcp.types import ToolAnnotations
+
+from . import _network
 
 import georest
 from georest import discover
@@ -224,9 +228,7 @@ def public_https_url(url: str) -> str:
     except socket.gaierror as exc:
         raise ValueError(f"cannot resolve {parsed.hostname}: {exc}") from None
     for info in infos:
-        ip = ipaddress.ip_address(info[4][0].split("%")[0])
-        if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
-                or ip.is_multicast or ip.is_unspecified):
+        if not _network.public_ip(info[4][0]):
             raise ValueError(f"{parsed.hostname} is not a public address")
     return parsed.geturl()
 
@@ -1127,6 +1129,10 @@ def main(argv: Optional[list] = None) -> None:
                         help="allow local paths and output files (default: public https URLs only)")
     args = parser.parse_args(argv)
     LOCAL = bool(args.local)
+    if not LOCAL:
+        # Every connection, redirect and follow-on link, not only the URL a
+        # tool was given: see _network.
+        _network.install()
     mcp.run()
 
 
