@@ -8,6 +8,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A value in a Query result that is one web address (a USGS earthquake's event page) is a link, opened in a
+  new tab. Only http and https; anything else stays text.
 - `georest chat`, a terminal chat with a model of your choice (Gemini, Vertex AI, Anthropic, OpenAI,
   Ollama or any OpenAI-compatible server) that has georest's MCP tools, with `georest login`,
   `georest logout`, `georest auth` and `georest help`. Keys go to the system keychain (environment
@@ -25,6 +27,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Points colored by a property (`classProperty`) could not be clicked: the Query tool never learned the layer
+  held points and kept the 15 m radius it gives a polygon, about a sixtieth of a pixel at zoom 7. They get
+  the 8 pixels other points get.
+- The MCP `stac_collections` with a query fetched only `max_items` collections and then filtered them:
+  five collections about "sentinel" on Planetary Computer came back as none (22 match). It now searches up
+  to 2,000 and returns the first `max_items` matches; `truncated` says when there were more.
 - The MCP `lcms_summary` accepts short Forest Service names ("Tonto", "Cave Creek") as the LCMS API's
   full ones.
 
