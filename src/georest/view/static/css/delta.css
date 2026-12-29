@@ -125,6 +125,7 @@ table.kv { width: 100%; border-collapse: collapse; font-size: 12px; }
 /* a long field name (indelingswijziging_wijken_en_buurten) wraps instead of squeezing its value to a letter a line */
 table.kv th { text-align: left; font-weight: 600; color: var(--dz-mute); padding: 2px 8px 2px 0; vertical-align: top; width: 40%; overflow-wrap: anywhere; }
 table.kv td { padding: 2px 0; overflow-wrap: anywhere; }
+table.kv td a { color: var(--dz-teal); text-decoration: underline; }
 table.kv tr + tr { border-top: 1px solid var(--dz-line); }
 .sel-list { list-style: none; margin: 0; padding: 0; }
 .sel-list li { display: flex; align-items: center; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--dz-line); }
