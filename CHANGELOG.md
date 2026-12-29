@@ -15,6 +15,20 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   page has), and a large vector layer gives its features around the view: a worldwide Zarr store came out sharp
   to zoom 1, and a GeoParquet file of 10 million buildings was refused. Such a page also keeps four zooms farther
   out than the one that shows all of a layer, where the layer used to vanish.
+- `georest chat`, a terminal chat with a model of your choice (Gemini, Vertex AI, Anthropic, OpenAI,
+  Ollama or any OpenAI-compatible server) that has georest's MCP tools, with `georest login`,
+  `georest logout`, `georest auth` and `georest help`. Keys go to the system keychain (environment
+  variables win); a model's key never reaches an MCP server. Sessions resume (`--resume`), tools that
+  run code or open a browser ask first, `-p` answers one prompt for scripts, and every mistyped name gets
+  the nearest real one. Install with `pip install "georest[chat]"` (Python 3.11 or newer). geeViz builds
+  `geeviz chat` on it.
+- georest's MCP server has the agent loop geeViz's has, under the same names: `search_datasets`,
+  `inspect_asset`, `search_codebase`, `map_control` (add by reference, check, preview, export, view),
+  `view_output` and `env_info`. `georest-mcp --local` lets them read local files and write outputs.
+- `georest.agentkit`: inspecting any reference (STAC rows, COG, Zarr, NetCDF, GeoParquet, GeoJSON,
+  PMTiles, ArcGIS services, local files), output previews, a checked map session, credential reports
+  and "did you mean", shared by both MCP servers and the chat.
+- The `fia` skill: FIA estimates with their sampling errors, areas of interest, trends and reporting rules.
 
 ### Changed
 
@@ -29,7 +43,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the United States bakes to its full detail there in 50 s, where it was sharp to zoom 1 after 90.
 
 ### Fixed
-
 - `Map.export_html(filename)` with a COG or a tile archive drew a blank layer, with no message: the tiles go in a folder
   beside the page, and the page asked for them on jsDelivr, where its `<base>` points for the viewer's files. They
   are now asked for beside the page.
@@ -62,6 +75,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   reads the newest flight, not every one; the fire weather table's UTC times convert without an error.
 - `usgs.waterdata.to_rows` given a helper's DataFrame returned no rows, so a gauge with a century of record
   read as a gauge with none. It now returns the table's rows.
+- The MCP `lcms_summary` accepts short Forest Service names ("Tonto", "Cave Creek") as the LCMS API's
+  full ones.
 
 ## [0.7.1] - 2026-12-17
 

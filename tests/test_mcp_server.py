@@ -27,7 +27,10 @@ class ToolCatalog(unittest.TestCase):
         "elevation", "earthquakes", "sciencebase_search", "sciencebase_files", "water_quality",
         "edw_search", "edw_layers", "edw_query", "portal_search", "feature_service_query",
         "stac_collections", "stac_search", "stac_assets", "source_coop_search", "load_skill",
+        "search_datasets", "inspect_asset", "search_codebase", "map_control", "view_output", "env_info",
     }
+    #: tools that change something (map_control writes files and opens a browser)
+    WRITES = {"map_control"}
 
     def setUp(self):
         self.tools = {t.name: t for t in asyncio.run(server.mcp.list_tools())}
@@ -38,7 +41,7 @@ class ToolCatalog(unittest.TestCase):
     def test_every_tool_is_read_only_and_documented(self):
         for name, t in self.tools.items():
             with self.subTest(tool=name):
-                self.assertTrue(t.annotations and t.annotations.readOnlyHint)
+                self.assertEqual(bool(t.annotations and t.annotations.readOnlyHint), name not in self.WRITES)
                 self.assertTrue((t.description or "").strip())
 
     def test_no_secret_in_any_schema(self):

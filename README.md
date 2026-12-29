@@ -252,12 +252,52 @@ answers one question start to finish. [examples/README.md](examples/README.md) l
 `georest-mcp` serves georest's data clients as Model Context Protocol tools over stdio:
 FIA estimates and LCMS summaries, USGS water data, the river network, elevation,
 earthquakes, ScienceBase and water quality, EDW, portal and Feature Service queries, and
-satellite-scene search (STAC). It
-has 21 read-only tools and no code execution. Register it with your client, e.g. for Claude Code:
+satellite-scene search (STAC). Beside them it has the agent loop geeViz's MCP server has, under the
+same names: `search_datasets` (every georest source at once), `inspect_asset` (extent, CRS, bands with
+classes and colors or fields, and the exact calls that use a dataset), `search_codebase`, `map_control`
+(add a layer by reference, check that it has data in view, preview it, export a static page),
+`view_output`, `env_info` and `load_skill`. There is no code execution. Register it with your client,
+e.g. for Claude Code:
 
 ```json
-{"mcpServers": {"georest": {"command": "georest-mcp"}}}
+{"mcpServers": {"georest": {"command": "georest-mcp", "args": ["--local"]}}}
 ```
+
+`--local` lets the tools read local files and write outputs (previews, exported maps); without it, as a
+hosted server, they read public https URLs only.
+
+## Chat in the terminal
+
+`georest chat` is a chat with a model of your choice that has georest's tools: find data, inspect it,
+map it, look at the results, like Claude Code or the Gemini CLI but for Earth data. It needs Python 3.11
+or newer.
+
+```sh
+pip install "georest[chat]"
+georest login            # pick a model: Gemini, Vertex AI, Anthropic, OpenAI, Ollama or any OpenAI-compatible server
+georest chat
+georest chat -p "What land cover data covers Utah?"   # one answer, for scripts
+```
+
+| Command | does |
+|---|---|
+| `georest chat [--model M] [--resume [ID]] [--approve ask\|auto] [--open-maps] [-p PROMPT]` | the chat |
+| `georest login [model\|google\|esri\|earthdata\|usgs\|maps]` | sign in to a model or a data service |
+| `georest logout TARGET` | forget a sign-in |
+| `georest auth [--no-check] [--json]` | what is signed in, and whether it works |
+| `georest help [COMMAND]` | full help: every flag, its default, examples, exit codes |
+
+In the chat, `/help` lists its commands: `/model`, `/login`, `/auth`, `/skills`, `/skill`, `/tools`,
+`/map`, `/outputs`, `/save`, `/sessions`, `/resume`, `/clear`, `/show` and `/exit`. A mistyped command,
+flag, sign-in or skill gets the nearest real name. Tools that run code, change assets or open a browser
+ask first (`y`, `n`, or `a` for always this session); `--approve auto` skips asking.
+
+Where credentials live: environment variables win (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`,
+`OPENAI_API_KEY`, `EARTHDATA_TOKEN`, ...), then the system keychain (service `georest`), and settings
+(model, provider, project) in `config.toml` in your user config folder. A chat model's key stays in the
+chat: the MCP servers get only the credentials their own tools use. Sessions, logs and outputs are kept
+in your user data folder (`GEOREST_DATA_DIR` moves them). geeViz adds `geeviz chat`: the same chat with
+Earth Engine and geeViz's tools first.
 
 See [docs/api.md](docs/api.md#using-georest-from-an-mcp-server) for what the tools return
 and the rules they follow.

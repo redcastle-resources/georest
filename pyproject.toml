@@ -112,6 +112,19 @@ hrrr = []
 mcp = [
     "mcp>=1.2,<2",                    # georest-mcp: the data clients as agent tools (FastMCP, 1.x API)
 ]
+# georest chat (and geeviz chat): a terminal chat with the MCP tools.
+# Google's agent kit needs Python 3.11, so the chat does too; on an older
+# Python these are skipped and `georest chat` says why.
+chat = [
+    "mcp>=1.2,<2; python_version>='3.11'",
+    "google-adk>=2.17,<3; python_version>='3.11'",
+    "litellm>=1.70; python_version>='3.11'",   # Anthropic, OpenAI, Ollama and OpenAI-compatible models
+    "aiosqlite>=0.20; python_version>='3.11'", # chat sessions (ADK's SQLite session service)
+    "rich>=13; python_version>='3.11'",
+    "prompt_toolkit>=3.0.40; python_version>='3.11'",
+    "keyring>=24; python_version>='3.11'",
+    "platformdirs>=3; python_version>='3.11'",
+]
 examples = [
     "jupyterlab>=4.0",
     "ipython>=8.0",
@@ -126,6 +139,7 @@ Changelog     = "https://github.com/redcastle-resources/georest/blob/main/CHANGE
 Documentation = "https://georest.io"
 
 [project.scripts]
+georest = "georest.chat.cli:main"
 georest-check-themes = "georest.esri.cli.check_themes:main"
 georest-login = "georest.esri.cli.login:main"
 georest-mcp = "georest.mcp.server:main"

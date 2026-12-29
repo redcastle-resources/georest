@@ -35,10 +35,14 @@ You may obtain a copy of the License at
 
 from __future__ import annotations
 
+import argparse
+import base64
 import functools
 import ipaddress
 import json
 import math
+import os
+import platform
 import socket
 import urllib.parse
 from typing import Any, Optional
@@ -50,12 +54,23 @@ from typing import Any, Optional
 # pandas on first use). geeViz's server hit the same import-lock trap.
 # tests/test_mcp_server.py holds the tools to it.
 import pandas as pd
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.fastmcp.resources import TextResource
 from mcp.types import ToolAnnotations
 
 import georest
+from georest import discover
 from georest import skills as georest_skills
+from georest.agentkit import codeindex, credentials, outputs, suggest
+from georest.agentkit.inspect import _gate, gate_ref, inspect_reference
+from georest.agentkit.maps import MapSession
+# what agentkit reads with, imported now: a first-time import on a tool's
+# call path loses that call's reply (see the note above)
+import georest.cog  # noqa: E402,F401
+import georest.multidim  # noqa: E402,F401
+import georest.tilearchive  # noqa: E402,F401
+import georest.vector  # noqa: E402,F401
+import georest.view  # noqa: E402,F401
 from georest.cloud import sourcecoop, stac
 from georest.esri import portal as esri_portal
 from georest.esri import services
@@ -107,6 +122,23 @@ folder, not scenes, so stac_search does not apply to them.
 Tools return every row as JSON. When a result is too large, narrow the query
 (a smaller area, a shorter time window, fewer parameters) rather than asking
 for less detail afterwards.
+
+The agent loop (the same tools, by name, as geeViz's MCP server):
+- search_datasets: find data across every georest source at once (the
+  directory, STAC catalogs, Source Cooperative, EDW, ArcGIS Online, IIPP,
+  ScienceBase). Pass a result row to the tools below as is.
+- inspect_asset: everything about one dataset: extent, CRS, resolution,
+  bands with classes and colors, or fields; STAC assets; and the exact
+  map_control and Python calls that use it. Inspect before mapping.
+- search_codebase: georest's functions and classes, with signatures and
+  docstrings (name= for one, module= to list, query= to search).
+- map_control: one map per session. add a layer by reference (a result row,
+  a URL, a path on a local server), check that every layer opens and has
+  data in view, preview layers as PNGs, export a static page, view it in a
+  browser. Check before you say a map is done.
+- view_output: look at a file a tool wrote (an image inline, a table or
+  text whole, an HTML page as its title and a screenshot).
+- env_info: versions, and which credentials are configured (never values).
 
 Skills: tested Python workflows with georest, for when you can run Python
 (a notebook, a shell, a code tool). When a request matches one, call
@@ -163,6 +195,11 @@ def answer(rows: list[dict], **meta: Any) -> str:
 
 def tool(fn):
     """Register a read-only tool whose failures come back as ``{"error": ...}``."""
+    return mcp.tool(annotations=_READ_ONLY)(_safe(fn))
+
+
+def _safe(fn):
+    """``fn`` with its failures returned as ``{"error": ...}``."""
     @functools.wraps(fn)
     def safe(*args, **kwargs):
         try:
@@ -174,7 +211,7 @@ def tool(fn):
             return dumps({"error": f"{type(exc).__name__}: {exc}",
                           "hint": "The upstream service failed or refused the request; "
                                   "retry later or narrow the query."})
-    return mcp.tool(annotations=_READ_ONLY)(safe)
+    return safe
 
 
 def public_https_url(url: str) -> str:
@@ -338,16 +375,34 @@ def lcms_summary(product: str = "Land_Cover", state: str = "", county: str = "",
         product: "Land_Cover", "Land_Use" or "Change".
         state, county: A county, by state and county name.
         region, forest, district: Forest Service units; district needs forest.
+            Short names work: "Tonto" and "Cave Creek" are sent as "Tonto
+            National Forest" and "Cave Creek Ranger District" when the API
+            wants those.
         year: One year; or start_year / end_year for a range; neither for all.
 
     Returns:
-        JSON rows of year, class, acres and hectares.
+        JSON rows of year, class, acres and hectares, with the forest and
+        district names the API answered to.
     """
+    # The API knows a unit only by its full name and answers a short one
+    # with "Invalid Summary Area": try the names as given, then the suffixes.
+    def forms(name, suffixes):
+        return [name] + [name + s for s in suffixes if name and not name.lower().endswith(s.lower())]
 
-    df = lcms.lcms_summary(product, state=state, county=county, region=region,
-                           forest=forest, district=district, year=year,
-                           startyear=start_year, endyear=end_year)
-    return answer(records(df), product=product)
+    first = None
+    for f in forms(forest, (" National Forest", " National Forests")):
+        for d in forms(district, (" Ranger District",)):
+            try:
+                df = lcms.lcms_summary(product, state=state, county=county, region=region,
+                                       forest=f, district=d, year=year,
+                                       startyear=start_year, endyear=end_year)
+            except Exception as exc:  # noqa: BLE001 - only an unknown name is retried
+                if "Invalid Summary Area" not in str(exc):
+                    raise
+                first = first or exc
+                continue
+            return answer(records(df), product=product, forest=f, district=d)
+    raise first
 
 
 # ── USGS: water data ───────────────────────────────────────────────────
@@ -850,6 +905,175 @@ def source_coop_search(query: str = "", bbox: Optional[list[float]] = None,
     return answer(records(df), total=df.attrs.get("total"))
 
 
+# ── The agent loop: discover, inspect, code, map, preview, environment ──
+
+#: Set by ``--local``: local paths and output files are allowed (a server
+#: on the user's own machine, such as the chat CLI's). A hosted server reads
+#: public https URLs only.
+LOCAL = False
+_MAP = None
+MAP_ACTIONS = ("add", "layers", "clear", "check", "preview", "export", "view")
+_LOCAL_ACTIONS = ("preview", "export", "view")
+
+
+def _map() -> MapSession:
+    global _MAP
+    if _MAP is None:
+        _MAP = MapSession()
+    return _MAP
+
+
+@tool
+def search_datasets(query: str, source: str = "all", bbox: Optional[list[float]] = None,
+                    datetime: str = "", max_results: int = 50) -> str:
+    """Find data by words across georest's sources at once, best matches first.
+
+    Args:
+        query: Words to look for ("land cover", "wildfire perimeters", "lidar").
+        source: "all" (default) or one of: directory, stac, sourcecoop, edw,
+            agol, iipp, sciencebase.
+        bbox: Keep what overlaps [west, south, east, north] in degrees.
+        datetime: Keep what covers this time ("2020/2023", "2023-07-01").
+        max_results: The most rows from each source.
+
+    Returns:
+        JSON rows (source, title, kind, catalog, collection, id, url, ...).
+        Give a row to inspect_asset or map_control(action="add") as is.
+        failed lists sources that did not answer in time.
+    """
+    if source != "all" and source not in discover.SOURCES:
+        return dumps({"error": suggest.unknown("source", source, ("all",) + discover.SOURCES),
+                      "did_you_mean": suggest.did_you_mean(source, discover.SOURCES)})
+    df = discover.search(query, bbox=_bbox(bbox), datetime=datetime or None,
+                         sources=None if source == "all" else [source], limit=int(max_results), verbose=False)
+    return answer(records(df), failed=df.attrs.get("failed") or [])
+
+
+@tool
+def inspect_asset(asset_id: str) -> str:
+    """Everything about one dataset outside Earth Engine, before using it.
+
+    Args:
+        asset_id: A search result row (as JSON), "catalog/collection" or
+            "catalog/collection/item" for STAC, a URL (COG, Zarr, NetCDF,
+            GeoParquet, GeoJSON, FlatGeobuf, PMTiles, LAZ/COPC, an ArcGIS
+            service or layer), or a local path on a local server.
+
+    Returns:
+        JSON: kind, title, extent_4326, crs, resolution; bands with dtype,
+        nodata and classes (value, name, color), or fields and
+        feature_count; STAC assets; how_to_use with the exact map_control
+        and Python calls. An error names what is accepted and close matches.
+    """
+    return dumps(inspect_reference(asset_id, allow_local=LOCAL))
+
+
+@tool
+def search_codebase(query: str = "", name: str = "", module: str = "") -> str:
+    """Look up georest's Python functions, classes and methods.
+
+    Args:
+        query: Words to find in names and docstrings ("stac search").
+        name: One member by name ("open_cog", "Map.addLayer"): full docstring.
+        module: List a module's members ("georest.cloud.stac").
+
+    Returns:
+        JSON results with module, qualname, kind, signature and doc, and
+        did_you_mean when nothing matched.
+    """
+    return dumps(codeindex.search_code(query=query, name=name, module=module))
+
+
+def map_control(action: str = "layers", source: Optional[str] = None, viz: Optional[dict] = None,
+                name: Optional[str] = None, visible: bool = True, lon: Optional[float] = None,
+                lat: Optional[float] = None, zoom: Optional[int] = None, filename: str = "map.html") -> str:
+    """The session's map: add layers by reference, check, preview, export, view.
+
+    Args:
+        action: add, layers, clear, check, preview, export or view.
+            - add: source (a search row as JSON, a URL, or a path on a local
+              server), optional viz (min, max, palette, bands, ...), name.
+            - check: per layer pass, fail (with the error) or blank (no data
+              in view). Run it before saying a map is done.
+            - preview: PNGs of each layer in view; look with view_output.
+            - export: check, then a static page (filename) with its tiles.
+            - view: check, then open the map in a browser.
+            preview, export and view need a local server.
+        lon, lat, zoom: Set the view first (for check and preview); without
+            them each layer is read at its own extent.
+
+    Returns:
+        JSON for the action; an unknown action gets close matches.
+    """
+    if action not in MAP_ACTIONS:
+        return dumps({"error": suggest.unknown("action", action, MAP_ACTIONS),
+                      "did_you_mean": suggest.did_you_mean(action, MAP_ACTIONS)})
+    if action in _LOCAL_ACTIONS and not LOCAL:
+        return dumps({"error": f"map_control action {action!r} needs a local server (georest-mcp --local)"})
+    m = _map()
+    if lon is not None and lat is not None:
+        m.set_view(lon, lat, int(zoom if zoom is not None else 10))
+    if action == "add":
+        if source is None:
+            return dumps({"error": "add needs a source"})
+        src: Any = source
+        gate_ref(source, LOCAL)
+        if isinstance(source, str) and source.strip().startswith("{"):
+            src = json.loads(source)
+        return dumps(m.add(src, viz=viz, name=name, visible=visible))
+    if action == "layers":
+        return dumps({"layers": m.layers()})
+    if action == "clear":
+        return dumps(m.clear())
+    if action == "check":
+        return dumps({"layers": m.check()})
+    out_dir = outputs.output_dir()
+    if action == "preview":
+        return dumps({"files": m.preview(out_dir), "folder": str(out_dir),
+                      "next": "view_output(filename) shows each one"})
+    if action == "export":
+        return dumps(m.export(out_dir / os.path.basename(filename or "map.html")))
+    return dumps(m.view())
+
+
+mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=True))(_safe(map_control))
+
+
+@tool
+def view_output(filename: str):
+    """Look at a file a tool wrote: an image inline, a table or text whole, an
+    HTML page as its title and a screenshot.
+
+    Args:
+        filename: The file's name in the output folder (see map_control's
+            preview and export replies).
+    """
+    out = outputs.read_output(filename)
+    if out.get("type") == "image":
+        return Image(data=base64.b64decode(out["data_b64"]), format=out["mime"].split("/")[1])
+    if out.get("type") == "html" and out.get("screenshot_b64"):
+        shot = out.pop("screenshot_b64")
+        return [dumps(out), Image(data=base64.b64decode(shot), format="png")]
+    return dumps(out)
+
+
+@tool
+def env_info(action: str = "version") -> str:
+    """The server's environment.
+
+    Args:
+        action: "version" (georest and Python versions, whether this is a
+            local server, the output folder) or "credentials" (which
+            credentials are configured and from where; never their values).
+    """
+    if action == "credentials":
+        return dumps(credentials.credential_report())
+    if action != "version":
+        return dumps({"error": suggest.unknown("action", action, ("version", "credentials"))})
+    return dumps({"georest": georest.__version__, "python": platform.python_version(), "local": LOCAL,
+                  "output_dir": str(outputs.output_dir()) if LOCAL else None})
+
+
 @tool
 def load_skill(name: str) -> str:
     """Load a skill: the tested georest workflow for one kind of request.
@@ -864,6 +1088,10 @@ def load_skill(name: str) -> str:
     Returns:
         The skill's instructions (markdown).
     """
+    names = list(georest_skills.list_skills())
+    if name not in names:
+        return dumps({"error": suggest.unknown("skill", name, names),
+                      "did_you_mean": suggest.did_you_mean(name, names)})
     return georest_skills.load_skill(name)
 
 
@@ -876,8 +1104,16 @@ for _skill in georest_skills.list_skills().values():
                                   text=georest_skills.read_skill(_skill["name"])))
 
 
-def main() -> None:
-    """Entry point for ``georest-mcp``: serve over stdio."""
+def main(argv: Optional[list] = None) -> None:
+    """Entry point for ``georest-mcp``: serve over stdio. ``--local`` lets the
+    tools read local paths and write outputs (a server on the user's own
+    machine, such as the chat CLI's)."""
+    global LOCAL
+    parser = argparse.ArgumentParser(prog="georest-mcp", description="georest's MCP server, over stdio.")
+    parser.add_argument("--local", action="store_true",
+                        help="allow local paths and output files (default: public https URLs only)")
+    args = parser.parse_args(argv)
+    LOCAL = bool(args.local)
     mcp.run()
 
 

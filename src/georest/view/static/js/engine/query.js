@@ -113,9 +113,29 @@ function labelOf(viz, band, v) {
 function colorOf(viz, band, v) {
   const values = viz && viz.class_values && viz.class_values[band];
   const palette = viz && viz.class_palette && viz.class_palette[band];
-  if (!Array.isArray(values) || !Array.isArray(palette)) return null;
+  if (!Array.isArray(values) || !Array.isArray(palette)) return rampColorOf(viz, band, v);
   const i = values.indexOf(v);
   return i > -1 && palette[i] !== undefined ? addColorHash(String(palette[i]).replace(/^#/, "")) : null;
+}
+
+// A class named by the queryDict on a layer styled by min, max and palette
+// (no class_palette): the color Earth Engine draws for it, the palette
+// stretched evenly from min to max. Unnamed values get none, so a continuous
+// layer's query shows no swatch.
+function rampColorOf(viz, band, v) {
+  if (labelOf(viz, band, v) === null) return null;
+  const min = Number(viz.min), max = Number(viz.max);
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return null;
+  const list = typeof viz.palette === "string" ? viz.palette.split(",") : Array.isArray(viz.palette) ? viz.palette : [];
+  const ramp = list.map((c) => String(c).trim().replace(/^#/, "")).map((s) => (s.length === 3 ? s.replace(/./g, "$&$&") : s));
+  if (!ramp.length || !ramp.every((s) => /^[0-9a-f]{6}$/i.test(s))) return null;
+  const t = max === min ? 0 : Math.max(0, Math.min(1, (v - min) / (max - min)));
+  const at = t * (ramp.length - 1);
+  const i = Math.max(0, Math.min(Math.floor(at), ramp.length - 2));
+  const f = ramp.length === 1 ? 0 : at - i;
+  const a = ramp[i], b = ramp[Math.min(i + 1, ramp.length - 1)];
+  const ch = (k) => Math.round(parseInt(a.slice(k, k + 2), 16) * (1 - f) + parseInt(b.slice(k, k + 2), 16) * f).toString(16).padStart(2, "0");
+  return "#" + ch(0) + ch(2) + ch(4);
 }
 
 // port of makeQueryTable for a geeImage: one value per band, class names
