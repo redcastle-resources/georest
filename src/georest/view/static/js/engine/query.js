@@ -66,6 +66,11 @@ export function plotRadius(q) {
 // click inside one finds it, and a wider net would pick its neighbors too.
 export const POINT_TOLERANCE_PX = 8;
 export const LINE_TOLERANCE_PX = 5;
+// The geometry types a vector holds, once known: the layer's own (set for
+// every vector, engine/layers.js geomsPatch), else its symbol legend's.
+export function vectorGeoms(layer) {
+  return (layer && (layer.geoms || (layer.legend && layer.legend.geoms))) || null;
+}
 export function vectorQueryRadius(q, geoms, lat, zoom) {
   const base = plotRadius(q);
   const kinds = geoms || [];
@@ -472,7 +477,7 @@ export function queryEE(eeApi, target, layer, point, query, opts) {
   if (VECTOR_TYPES.indexOf(target.type) > -1) {
     const item = target.item;
     const fc = typeof item.filterBounds === "function" ? item : eeApi.FeatureCollection([item]);
-    const geoms = layer.legend && layer.legend.geoms;
+    const geoms = vectorGeoms(layer);
     return evaluate(fc.filterBounds(pt.buffer(vectorQueryRadius(query, geoms, point.lat, opts.zoom)))).then((v) => {
       if (opts.onVectors) opts.onVectors(v);
       return tableResults(layer, v, point, precision);

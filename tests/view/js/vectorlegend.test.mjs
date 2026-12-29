@@ -159,3 +159,36 @@ test("vectorClasses: names default to the values; mismatched lists are refused",
   ]);
   assert.throws(() => vectorClasses({ classProperty: "k", class_values: [1, 2], class_palette: ["0f0"] }), /class_palette/);
 });
+
+// A vector colored by a property (classProperty) has a legend of classes,
+// not a symbol, so its geometry types used to go nowhere and its points kept
+// the 15 m polygon radius: at zoom 7 (~930 m a pixel) a click on an
+// earthquake dot found "No features here".
+test("geomsPatch: the layer always learns its geometry types; only a symbol legend changes", async () => {
+  const { geomsPatch } = await import("../../../src/georest/view/static/js/engine/layers.js");
+  const classes = { type: "classes", title: "Quakes", items: [{ label: "M 5+", color: "#800026" }] };
+  assert.deepEqual(geomsPatch(classes, ["point"]), { geoms: ["point"] });
+  assert.deepEqual(geomsPatch(outline({}), ["point"]), { geoms: ["point"], legend: outline({ geoms: ["point"] }) });
+  assert.deepEqual(geomsPatch(null, ["line"]), { geoms: ["line"] });
+  assert.equal(geomsPatch(classes, []), null);
+  assert.equal(geomsPatch(classes, undefined), null);
+});
+
+test("a class-colored point layer is clicked within a few pixels, not within 15 m", async () => {
+  const { queryEE, vectorGeoms, POINT_TOLERANCE_PX } = await import("../../../src/georest/view/static/js/engine/query.js");
+  const mpp = (lat, z) => (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, z);
+  const radii = [];
+  const ee = { Geometry: { Point: () => ({ buffer: (r) => (radii.push(r), { r }) }) }, Reducer: { first: () => "first" } };
+  const fc = { filterBounds: () => ({ evaluate: (cb) => cb({ type: "FeatureCollection", features: [{ properties: { magnitude: 5.7 } }] }) }) };
+  const target = { type: "geeVectorImage", item: fc, viz: {} };
+  const point = { lng: -112.08, lat: 40.75 };
+  const classes = { type: "classes", title: "Quakes", items: [] };
+  const [r] = await queryEE(ee, target, { id: "q", name: "Quakes", geoms: ["point"], legend: classes }, point, { scale: 30 }, { zoom: 7 });
+  assert.ok(Math.abs(radii[0] - POINT_TOLERANCE_PX * mpp(40.75, 7)) < 1e-6, radii[0]);
+  assert.deepEqual(r.data.rows, [["magnitude", "5.7"]]);
+  // a symbol legend's geoms still count, and a layer with neither keeps plotRadius
+  assert.deepEqual(vectorGeoms({ legend: outline({ geoms: ["line"] }) }), ["line"]);
+  assert.equal(vectorGeoms({ legend: classes }), null);
+  await queryEE(ee, target, { id: "q", name: "Quakes", legend: classes }, point, { scale: 30 }, { zoom: 7 });
+  assert.equal(radii[1], 15);
+});

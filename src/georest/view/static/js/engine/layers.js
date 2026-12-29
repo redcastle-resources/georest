@@ -69,6 +69,19 @@ export function stackOrder(orderTopFirst, has) {
   return orderTopFirst.filter(has).reverse();
 }
 
+// What learning a vector's geometry types changes on its layer: always the
+// layer's own `geoms`, which the Query tool reads for its click tolerance,
+// and the legend's too when the legend is a symbol ("outline"). A vector
+// colored by a property has a legend of classes and no symbol to change,
+// but its points still need a tolerance of a few pixels: without one a click
+// had to land within plotRadius (15 m) of a point drawn ~1 km wide.
+export function geomsPatch(legend, geoms) {
+  if (!geoms || !geoms.length) return null;
+  const p = { geoms };
+  if (legend && legend.type === "outline") p.legend = { ...legend, geoms };
+  return p;
+}
+
 export function createLayerEngine(gmap, store, deps = {}) {
   const g = deps.google || window.google.maps;
   const eeApi = deps.ee || lazyEE;
@@ -166,11 +179,15 @@ export function createLayerEngine(gmap, store, deps = {}) {
   // port of 2templates.js addLayer addGeoJsonToMap. Drawn as canvas tiles
   // (engine/vectortiles.js) in the tile stack, so a vector takes its place in
   // the layer order instead of Google's Data pane above every tile layer.
-  // The geometry types a vector holds, for its legend symbol.
+  // The geometry types a vector holds: on the layer, for the Query tool's
+  // click tolerance, and on a symbol legend, for its glyph.
   function setGeoms(r, geoms) {
-    if (!recs.has(r.id) || !r.legend || r.legend.type !== "outline" || !geoms.length) return;
-    r.legend = { ...r.legend, geoms };
-    patch(r.id, { legend: r.legend }, "layer-legend");
+    if (!recs.has(r.id)) return;
+    const p = geomsPatch(r.legend, geoms);
+    if (!p) return;
+    r.geoms = p.geoms;
+    if (p.legend) r.legend = p.legend;
+    patch(r.id, p, "layer-legend");
   }
 
   function addGeoJson(r, v) {
