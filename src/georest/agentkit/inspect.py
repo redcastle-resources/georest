@@ -222,6 +222,41 @@ def _stac_row(row: dict, allow_local: bool) -> dict:
     return out
 
 
+def _is_catalog_row(row: dict) -> bool:
+    """A search row for a whole dataset that carries its own STAC catalog
+    (Source Cooperative's): a ``catalog`` URL and no ``collection``."""
+    cat = row.get("catalog")
+    return isinstance(cat, str) and "://" in cat and not row.get("collection")
+
+
+def _catalog_row(row: dict, allow_local: bool) -> dict:
+    """Inspect a dataset through its STAC catalog: the collections in it,
+    and for a one-collection catalog, the newest item's files."""
+    from georest.cloud import stac
+    catalog = row["catalog"]
+    _gate(catalog, allow_local)
+    cols = stac.collections(catalog)
+    listed = [{k: r.get(k) for k in ("id", "title", "summary", "start", "end") if k in r}
+              for _, r in cols.iterrows()]
+    out = {"kind": "stac", "title": row.get("title") or row.get("id"), "source": f"stac:{catalog}",
+           "catalog": catalog, "collections": listed,
+           "links": [u for u in (row.get("url"), catalog) if u]}
+    first = listed[0]["id"] if len(listed) == 1 else None
+    out["how_to_use"] = {"python": f"georest.cloud.stac.search({catalog!r}, {first or '<collection>'!r}, bbox=..., datetime=...)"}
+    if not first:
+        return out
+    scenes = stac.search(catalog, first, max_items=1)
+    if len(scenes):
+        item = scenes.iloc[0]["id"]
+        found = _stac_row({"catalog": catalog, "collection": first, "id": item,
+                           "title": out["title"]}, allow_local)
+        found["collections"] = listed
+        found["links"] = out["links"]
+        return found
+    out["collection"] = first
+    return out
+
+
 def _catalog_names() -> list[str]:
     try:
         from georest.cloud import stac
@@ -259,6 +294,8 @@ def _inspect(ref: Any, allow_local: bool) -> dict:
     ref = _as_row(ref)
     if isinstance(ref, dict) and is_stac(ref):
         return _stac_row(ref, allow_local)
+    if isinstance(ref, dict) and _is_catalog_row(ref):
+        return _catalog_row(ref, allow_local)
     if isinstance(ref, dict) and (ref.get("url") or ref.get("data_url")):
         ref = ref.get("url") or ref.get("data_url")
     if not isinstance(ref, str):
