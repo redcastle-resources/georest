@@ -934,8 +934,10 @@ def to_rows(fc: dict, numeric: Iterable[str] = ("value",)) -> list[dict]:
     string, and a qualifier such as ``"Ice"`` can stand in for a number).
     Rows are sorted by ``(time_series_id, time)`` like the series functions.
 
-    For the raw output of :func:`get_items`; the named helpers already
-    return DataFrames.
+    For the raw output of :func:`get_items`. The named helpers already
+    return DataFrames; given one of those, its rows come back as dicts
+    (read as a FeatureCollection it has no features, and a gauge with a
+    century of record would look like a gauge with none).
 
     Example::
 
@@ -945,6 +947,10 @@ def to_rows(fc: dict, numeric: Iterable[str] = ("value",)) -> list[dict]:
         fc = waterdata.get_items("peaks", monitoring_location_id="USGS-09380000", max_items=5)
         waterdata.to_rows(fc)
     """
+    import pandas as pd
+
+    if isinstance(fc, pd.DataFrame):
+        return fc.to_dict("records")
     numeric = tuple(numeric)
     rows: list[dict] = []
     for feature in fc.get("features", []):

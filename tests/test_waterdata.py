@@ -295,6 +295,14 @@ class ToRowsTests(unittest.TestCase):
         rows = waterdata.to_rows({"features": [{"type": "Feature", "id": "x", "properties": None}]})
         self.assertEqual(rows, [{"id": "x"}])
 
+    def test_a_helpers_table_is_not_read_as_no_data(self):
+        """The named helpers return DataFrames. Read as a FeatureCollection, one
+        has no features, so a gauge with data came back as a gauge with none."""
+        with patched_ogc(fetch_json_with_headers=FakeOgcServer([observation(0, value="12.5")])):
+            df = waterdata.get_daily_values("USGS-09380000")
+        rows = waterdata.to_rows(df)
+        self.assertEqual([(r["time"], r["value"]) for r in rows], [("2024-01-01", 12.5)])
+
 
 class ApiKeyTests(WaterdataCase):
     def _header_sent(self, **kwargs):

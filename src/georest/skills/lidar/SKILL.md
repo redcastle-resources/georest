@@ -14,8 +14,10 @@ from georest import lidar
 from georest.view import Map
 
 area = [-105.2985, 40.0005, -105.2935, 40.0045]          # west, south, east, north: keep 1 m areas under ~1 km
-print(lidar.find(area)[["collection_label", "datetime"]].drop_duplicates())   # which flights cover it
-files = lidar.rasters(area, resolution=1.0)               # {collection: COG}, oldest to newest
+flights = lidar.find(area)[["collection_label", "datetime"]].drop_duplicates()   # which flights cover it
+print(flights)
+newest = flights["datetime"].max()[:10]
+files = lidar.rasters(area, resolution=1.0, start=newest)  # {collection: COG}; without start, every flight (slower)
 chm = list(files.values())[-1]                             # the newest flight
 print(files.table)
 Map.addLayer(chm, {"bands": "height_above_ground", "min": 0, "max": 30, "palette": ["f7fcb9", "41ab5d", "004529"]},
@@ -69,6 +71,10 @@ the guidance the person follows.
 
 ## Pitfalls
 
+- The tallest few "trees" are often a bird, a wire or a tower. Give the 95th or 99th percentile height, not only the
+  maximum; `lidar.trees(chm, max_height=45)` leaves out what is too tall for the species there.
+- "Left out ...": the catalog places that flight wrongly. If it was the newest, call `rasters` without `start`.
+- The first read of a flight takes about a minute per 0.3 km2: start with a small area.
 - 3DEP covers most of the US, flown in different years: say which flight (`files.table`, `points.collection`) and
   when. Leaf-off eastern flights understate canopy cover.
 - `max_cells` refuses rasters over 25 million cells (5 x 5 km at 1 m). Use `resolution=10` over larger areas.

@@ -433,8 +433,15 @@ class ArraySource(Source):
         plan = self._plan(bounds, crs, width, height)
         if plan is None:
             return None, None
-        g, (r0, rows), (c0, cols), s, need = plan
+        g, (_r0, rows), (_c0, cols), s, need = plan
         data = g.cells(rows, cols, self._variables(bands), self.step)
+        return self._warp(data, plan, bounds, crs, width, height, resampling), self._note(g, s, need)
+
+    @staticmethod
+    def _warp(data, plan, bounds, crs, width, height, resampling):
+        """Cells read for ``plan`` as a picture of ``bounds``, masked where
+        there is no data."""
+        g, (r0, _rows), (c0, _cols), s, _need = plan
         src_t = Affine(g.dx * s, 0, g.left + c0 * g.dx, 0, -g.dy * s, g.top - r0 * g.dy)
         dst_t = from_bounds(*bounds, int(width), int(height))
         out = np.full((data.shape[0], int(height), int(width)), np.nan)
@@ -443,7 +450,7 @@ class ArraySource(Source):
             rasterio.warp.reproject(data[k], out[k], src_transform=src_t, src_crs=g.crs, dst_transform=dst_t,
                                     dst_crs=CRS.from_user_input(crs), src_nodata=np.nan, dst_nodata=np.nan,
                                     resampling=method)
-        return np.ma.masked_invalid(out), self._note(g, s, need)
+        return np.ma.masked_invalid(out)
 
     # ---- raw values (what StackSource and MosaicSource combine) ----
     def tile_array(self, z, x, y, bands=None, resampling="nearest"):
@@ -475,6 +482,33 @@ class ArraySource(Source):
     def tile(self, z, x, y, plan) -> bytes:
         """A 256 px Web Mercator tile as PNG; outside the grid, transparent."""
         return tile_png(self.tile_array(z, x, y, plan.bands, resampling=plan.resampling), plan)
+
+    @classmethod
+    def tile_many(cls, sources, z, x, y, plans) -> list:
+        """``tile`` of each source, in order, drawn by its plan; steps of one
+        dataset read the tile's cells once for all of them (in groups that
+        keep a read under ``STEPS_READ_CELLS`` values): a day of hours in one
+        chunk was decoded once an hour."""
+        first = sources[0]
+        looks = {(tuple(p.bands) if p.bands is not None else None, str(p.resampling)) for p in plans}
+        if not cls._batch(sources) or len(looks) > 1:
+            return [s.tile(z, x, y, p) for s, p in zip(sources, plans)]
+        n = 2 ** int(z)
+        bounds = _mercator_bounds(int(z), int(x), int(y))
+        reached = (0 <= int(x) < n and 0 <= int(y) < n
+                   and _reaches(first.describe().bounds_4326, _tile_lonlat(int(z), int(x), int(y))))
+        plan = first._plan(bounds, "EPSG:3857", TILE_SIZE, TILE_SIZE) if reached else None
+        if plan is None:
+            return [tile_png(None, p) for p in plans]
+        g, (_r0, rows), (_c0, cols), _s, _need = plan
+        variables = first._variables(plans[0].bands)
+        per = max(1, STEPS_READ_CELLS // max(1, len(rows) * len(cols) * len(variables)))
+        out = []
+        for k in range(0, len(sources), per):
+            part = g.cells_steps(rows, cols, variables, [s.step for s in sources[k:k + per]])
+            out += [tile_png(cls._warp(data, plan, bounds, "EPSG:3857", TILE_SIZE, TILE_SIZE, p.resampling), p)
+                    for data, p in zip(part, plans[k:k + per])]
+        return out
 
     def render(self, bounds, crs, width, height, viz, *, geometry=None, clip=False, outline=None, scale=None,
                transform=None) -> np.ndarray:

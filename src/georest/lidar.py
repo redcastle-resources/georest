@@ -618,9 +618,13 @@ def rasters(region=None, resolution=1.0, start=None, end=None, out=None, workers
             started = time.time()
             # each tile is gridded as it arrives and let go: a flight's points are never all in memory
             grid = PointGrid(tr, shape)
+            done = 0  # counted by hand: enumerate would hold the last tile while the next is read
             for pts in _each_tile(lambda h: _read_tile(h, bbox, crs, spacing), group["href"], workers):
                 grid.add(pts)
                 del pts
+                done += 1
+                if verbose and len(group) > 1:  # minutes of silence read as a hang
+                    print(f"  {label}: {done} of {len(group)} tiles read", flush=True)
             n_points = grid.points
             if not n_points:
                 if verbose:
@@ -801,7 +805,11 @@ def _find_trees(chm, cell, min_height, window):
     return rows, cols, heights, labels
 
 
-def trees(source, min_height=2.0, window=tree_window):
+#: Nothing taller is a tree (meters): the tallest known, a coast redwood, is 116.
+MAX_TREE_HEIGHT = 120.0
+
+
+def trees(source, min_height=2.0, window=tree_window, max_height=MAX_TREE_HEIGHT):
     """Tree tops and crowns from a canopy height model: the lidar's height
     above ground on a grid (``lidar.rasters``).
 
@@ -829,6 +837,10 @@ def trees(source, min_height=2.0, window=tree_window):
         min_height: Lowest tree, meters.
         window: The search radius in meters for a top of a given height (a
             function of an array of heights); :func:`tree_window` by default.
+        max_height: Cells higher than this (meters) are left out: birds,
+            clouds and stray returns, which read as 279 m trees in Boulder.
+            The default is just over the tallest tree known; lower it to
+            what grows there.
 
     Returns:
         :class:`Trees`: ``tops`` (a DataFrame), ``crowns`` and ``points``
@@ -843,7 +855,7 @@ def trees(source, min_height=2.0, window=tree_window):
     chm, ground, transform, crs = _canopy_grid(source)
     if ground is not None:  # every cell a ground elevation, for the 3D coordinates
         ground = np.where(np.isfinite(ground), ground, np.nanmedian(ground))
-    chm = np.where(np.isfinite(chm), chm, 0).astype("float32")
+    chm = np.where(np.isfinite(chm) & (np.nan_to_num(chm) <= max_height), chm, 0).astype("float32")
     cell = abs(transform.a)
     rows, cols, heights, labels = _find_trees(chm, cell, min_height, window)
     areas = np.bincount(labels.ravel(), minlength=len(rows) + 1)[1:] * cell * cell
