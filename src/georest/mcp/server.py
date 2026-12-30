@@ -743,6 +743,12 @@ def _stac_catalog(catalog: str) -> str:
     return catalog
 
 
+#: how many collections a query word is looked for in, whatever max_items
+#: says: the library filters what it fetched, so asking for 5 matches fetched
+#: 5 collections, and a word in none of them came back as 0 found
+_QUERY_SCAN = 2000
+
+
 @tool
 def stac_collections(catalog: str = "", query: str = "", max_items: int = 200) -> str:
     """Find STAC catalogs, or the collections (datasets) in one.
@@ -755,7 +761,9 @@ def stac_collections(catalog: str = "", query: str = "", max_items: int = 200) -
     Args:
         catalog: A catalog name from the blank-catalog listing, or the root
             https URL of any STAC API. Blank lists the catalogs.
-        query: Words to filter collections by ("landsat", "canopy").
+        query: Words to filter collections by ("landsat", "canopy"). The
+            catalog's collections (up to 2,000) are all searched, however
+            small max_items is.
         max_items: The most collections to return.
 
     Returns:
@@ -765,8 +773,13 @@ def stac_collections(catalog: str = "", query: str = "", max_items: int = 200) -
 
     if not (catalog or "").strip():
         return answer(records(stac.catalogs()))
-    df = stac.collections(_stac_catalog(catalog), query, max_items=int(max_items))
-    return answer(records(df), truncated=bool(df.attrs.get("truncated")),
+    limit = int(max_items)
+    if limit < 1:
+        raise ValueError("max_items must be at least 1")
+    fetch = max(limit, _QUERY_SCAN) if (query or "").strip() else limit
+    df = stac.collections(_stac_catalog(catalog), query, max_items=fetch)
+    return answer(records(df.head(limit)),
+                  truncated=bool(df.attrs.get("truncated")) or len(df) > limit,
                   catalog=df.attrs.get("catalog", catalog))
 
 

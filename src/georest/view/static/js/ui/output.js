@@ -319,7 +319,35 @@ function figureBody(r) {
   return b;
 }
 
-function tableBody(r) {
+// A value that is one web address (a feature's "url" property: a USGS event
+// page, a data release) becomes a link. Only http and https: a "javascript:"
+// or "data:" value stays text. Null for anything else.
+export function webLink(v) {
+  if (typeof v !== "string" || !/^https?:\/\/\S+$/i.test(v.trim())) return null;
+  try {
+    const u = new URL(v.trim());
+    return u.protocol === "http:" || u.protocol === "https:" ? u.href : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function valueCell(v) {
+  const td = el("td", "mono");
+  const href = webLink(v);
+  if (!href) {
+    if (v !== undefined && v !== null) td.textContent = String(v);
+    return td;
+  }
+  const a = el("a", null, v);
+  a.href = href;
+  a.target = "_blank";
+  a.rel = "noopener noreferrer";
+  td.appendChild(a);
+  return td;
+}
+
+export function tableBody(r) {
   const b = el("div", "qt");
   if (!r.data.rows.length) {
     b.appendChild(el("div", "val-code", r.meta));
@@ -329,7 +357,7 @@ function tableBody(r) {
   const tb = el("tbody");
   r.data.rows.forEach(([k, v]) => {
     const tr = el("tr");
-    tr.append(el("th", null, k), el("td", "mono", v));
+    tr.append(el("th", null, k), valueCell(v));
     tb.appendChild(tr);
   });
   t.appendChild(tb);

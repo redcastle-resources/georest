@@ -15,6 +15,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   page has), and a large vector layer gives its features around the view: a worldwide Zarr store came out sharp
   to zoom 1, and a GeoParquet file of 10 million buildings was refused. Such a page also keeps four zooms farther
   out than the one that shows all of a layer, where the layer used to vanish.
+- A value in a Query result that is one web address (a USGS earthquake's event page) is a link, opened in a
+  new tab. Only http and https; anything else stays text.
 - `georest chat`, a terminal chat with a model of your choice (Gemini, Vertex AI, Anthropic, OpenAI,
   Ollama or any OpenAI-compatible server) that has georest's MCP tools, with `georest login`,
   `georest logout`, `georest auth` and `georest help`. Keys go to the system keychain (environment
@@ -75,6 +77,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   reads the newest flight, not every one; the fire weather table's UTC times convert without an error.
 - `usgs.waterdata.to_rows` given a helper's DataFrame returned no rows, so a gauge with a century of record
   read as a gauge with none. It now returns the table's rows.
+- Points colored by a property (`classProperty`) could not be clicked: the Query tool never learned the layer
+  held points and kept the 15 m radius it gives a polygon, about a sixtieth of a pixel at zoom 7. They get
+  the 8 pixels other points get.
+- The MCP `stac_collections` with a query fetched only `max_items` collections and then filtered them:
+  five collections about "sentinel" on Planetary Computer came back as none (22 match). It now searches up
+  to 2,000 and returns the first `max_items` matches; `truncated` says when there were more.
 - The MCP `lcms_summary` accepts short Forest Service names ("Tonto", "Cave Creek") as the LCMS API's
   full ones.
 
