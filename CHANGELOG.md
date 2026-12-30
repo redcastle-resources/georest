@@ -6,6 +6,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
 ### Added
 
 - `georest.view._bake.bake` takes `max_bytes` and `max_seconds`, for a page with a size or time limit
@@ -798,7 +800,8 @@ on `sys.path`.
 - All five `sys.path.insert(...)` bootstraps (two CLIs, three notebooks), made
   unnecessary by the `src/` layout plus an editable install.
 
-[Unreleased]: https://github.com/redcastle-resources/georest/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/redcastle-resources/georest/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/redcastle-resources/georest/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/redcastle-resources/georest/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/redcastle-resources/georest/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/redcastle-resources/georest/compare/v0.6.2...v0.6.3
