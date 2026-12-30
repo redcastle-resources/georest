@@ -53,6 +53,8 @@ from __future__ import annotations
 import difflib
 import functools
 import logging
+import math
+import re
 from collections.abc import Sequence
 from typing import Any, Union
 
@@ -84,6 +86,8 @@ __all__ = [
     "DEFAULT_MAX_SE_PCT", "DEFAULT_MIN_PLOTS",
     "OWNER_GROUPS", "PLOT_LOCATION_NOTE", "PLOT_VALUES_NOTE",
 ]
+# map_classes, TOO_UNCERTAIN and NO_ESTIMATE join __all__ once examples/usfs_fia.ipynb
+# shows them run (FIADB-API is down while it moves hosts); fia.map_classes works now.
 
 logger = logging.getLogger(__name__)
 
@@ -707,6 +711,121 @@ def reliable(df) -> Any:
         return df[~df["unreliable"]]
     except Exception:
         return df
+
+
+#: The map class of a row flagged unreliable (and of a 0-plot cell, which
+#: carries no information): shown, in grey, never as a value on the scale.
+TOO_UNCERTAIN = "Too uncertain to show"
+#: The class for an area the estimate has no row for (set it on the
+#: boundaries the table is joined to).
+NO_ESTIMATE = "No estimate"
+
+#: Light to dark green, none of them near white (that is "no estimate"),
+#: then grey for too uncertain and white for no estimate.
+_MAP_PALETTE = {1: ["31a354"], 2: ["a1d99b", "006d2c"], 3: ["c7e9c0", "41ab5d", "00441b"],
+                4: ["c7e9c0", "74c476", "238b45", "00441b"],
+                5: ["c7e9c0", "a1d99b", "41ab5d", "006d2c", "00441b"],
+                6: ["c7e9c0", "a1d99b", "74c476", "41ab5d", "006d2c", "00441b"],
+                7: ["d9f0d3", "c7e9c0", "a1d99b", "74c476", "41ab5d", "006d2c", "00441b"]}
+_UNCERTAIN_COLOR, _NONE_COLOR = "9e9e9e", "ffffff"
+_CODE_ROW = re.compile(r"^`(\d+)\s+(.*)$")
+_COUNTY_ROW = re.compile(r"^(\d{4,5})\s+[A-Z]{2}\s+(.*)$")
+
+
+def _nice(v: float) -> str:
+    """``v`` to 2 significant figures, with thousands separators."""
+    if v == 0 or not math.isfinite(v):
+        return "0" if v == 0 else str(v)
+    digits = max(0, 1 - int(math.floor(math.log10(abs(v)))))
+    r = round(v, digits)
+    return f"{r:,.{digits}f}" if digits else f"{int(r):,}"
+
+
+def _map_units(df) -> str:
+    u = next((str(x) for x in df.get("units", []) if x), "")
+    if u:
+        return u
+    att = next((str(x) for x in df.get("attribute", []) if x), "")
+    m = re.search(r",\s*in\s+(.+)$", att)
+    return m.group(1).strip() if m else ""
+
+
+def map_classes(df, *, column: str = "Total", n: int = 5) -> Any:
+    """An :func:`estimate` table, ready to color a map of its rows by.
+
+    For tables grouped by area: ``rselected="County code and name"`` (each
+    row's ``code`` is the county's 5-digit Census GEOID, ``GEOID`` in TIGER
+    county boundaries) or ``"National Forests"`` (the 4-digit region and
+    forest code, ``adforcd``). With a ``cselected`` too, ``column`` says
+    which column to map (default its ``Total``).
+
+    Reliable rows are split into ``n`` classes of about as many rows each,
+    low to high. A row flagged unreliable is :data:`TOO_UNCERTAIN`, drawn in
+    grey with no value: the reporting rules forbid showing its number.
+    Areas the table has no row for are :data:`NO_ESTIMATE`.
+
+    Returns the rows (no Total) with ``code``, ``name`` and ``map_class``
+    added. ``attrs["viz"]`` is the ``Map.addLayer`` viz for a layer whose
+    features carry ``map_class``; ``attrs["by_code"]`` maps each code to
+    its name, estimate, se_pct, plots and map_class (plain JSON, for an
+    ``ee.Dictionary``).
+
+    Example::
+
+        cty = fia.map_classes(fia.estimate(82023, 2, rselected="County code and name"))
+        cty[["code", "name", "estimate", "se_pct", "plots", "map_class"]]
+    """
+    import pandas as pd
+
+    rows = df[df["row"] != "Total"].copy()
+    if "column" in rows and rows["column"].notna().any():
+        cols = [c for c in rows["column"].dropna().unique()]
+        if column not in cols:
+            raise ValueError(f"column {column!r} is not in this table; its columns are: {', '.join(cols)}")
+        rows = rows[rows["column"] == column].copy()
+    codes, names = [], []
+    for label in rows["row"].astype(str):
+        m = _CODE_ROW.match(label)
+        code, rest = (m.group(1), m.group(2)) if m else (None, label)
+        c = _COUNTY_ROW.match(rest) if code and len(code) == 5 else None
+        codes.append(code)
+        names.append(c.group(2) if c else rest)
+    if not rows.empty and not any(codes):
+        raise ValueError("These rows carry no area codes to join to boundaries. Group the estimate by area: "
+                         "rselected=\"County code and name\" or rselected=\"National Forests\".")
+    rows["code"], rows["name"] = codes, names
+    bad = rows["unreliable"].astype(bool) | (rows["plots"].fillna(0).astype(int) <= 0)
+    rows["unreliable"] = bad
+    good = rows.loc[~bad, "estimate"].astype(float)
+    units = _map_units(df)
+    labels: list[str] = []
+    rows["map_class"] = TOO_UNCERTAIN
+    if len(good):
+        k = max(1, min(int(n), good.nunique(), 7))
+        # Breaks at quantiles of the values, merged where values tie, so one
+        # value is always one class and ranges never overlap.
+        cut = (pd.Series(0, index=good.index) if k == 1
+               else pd.qcut(good, k, labels=False, duplicates="drop"))
+        cut = cut.map({b: i for i, b in enumerate(sorted(cut.unique()))}).astype(int)
+        k = int(cut.max()) + 1
+        for i in range(k):
+            lo = good[cut == i].min()
+            hi = good[cut == i].max()
+            text = _nice(lo) if lo == hi else f"{_nice(lo)} to {_nice(hi)}"
+            labels.append(f"{text} {units}".strip())
+        rows.loc[good.index, "map_class"] = [labels[int(i)] for i in cut]
+    values = labels + [TOO_UNCERTAIN, NO_ESTIMATE]
+    palette = (_MAP_PALETTE[len(labels)] if labels else []) + [_UNCERTAIN_COLOR, _NONE_COLOR]
+    rows = rows.reset_index(drop=True)
+    rows.attrs = dict(df.attrs)
+    rows.attrs["viz"] = {"classProperty": "map_class", "class_values": values, "class_names": values,
+                         "class_palette": palette,
+                         "styleParams": {"width": 1, "color": "424242", "fillColor": "000000cc"}}
+    rows.attrs["by_code"] = {
+        str(r.code): {"name": str(r.name), "estimate": float(r.estimate), "se_pct": float(r.se_pct),
+                      "plots": int(r.plots), "map_class": str(r.map_class)}
+        for r in rows.itertuples() if r.code}
+    return rows
 
 
 def _api_warnings(meta: dict) -> list[str]:

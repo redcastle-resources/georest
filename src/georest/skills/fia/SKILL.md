@@ -89,6 +89,34 @@ evaluation with growth accounting: `fia.find_evaluations(state, growth_only=True
 - 95% interval: estimate x (1 +/- 1.96 x se_pct / 100), meaningful only for reliable rows.
 - Carbon attributes are short tons of carbon: x 0.907185 for metric tonnes, then x 44/12 for CO2 equivalent.
 
+## On the map
+
+`fia.map_classes(df)` gives each row of a table grouped by area its `code` and a class (unreliable rows: grey
+`fia.TOO_UNCERTAIN`, never a number on the map), plus the viz (`attrs["viz"]`) and a lookup by code
+(`attrs["by_code"]`: name, estimate, se_pct, plots, map_class, shown on click). `column=` picks a cselected column.
+```python
+import colorsys; from georest.usfs import edw
+cty = fia.map_classes(fia.estimate(82023, 2, rselected="County code and name"))      # code = county GEOID
+counties = ee.FeatureCollection("TIGER/2026/Counties").filter(ee.Filter.eq("STATEFP", "08"))  # wc's state
+lookup, none = ee.Dictionary(cty.attrs["by_code"]), ee.Dictionary({"map_class": fia.NO_ESTIMATE})
+Map.addLayer(counties.map(lambda f: f.set(ee.Dictionary(lookup.get(f.get("GEOID"), none)))),
+             cty.attrs["viz"], f"Forest land by county, FIA {cty['evaluation'].iloc[0]}")
+Map.addLayer(counties, {"strokeColor": "424242", "fillColor": "00000000", "width": 1}, "County boundaries")
+nf = fia.map_classes(fia.estimate(412024, 2, rselected="National Forests"))           # code = FORESTORGCODE
+forests = edw.query_features("EDW_ForestSystemBoundaries_01", 1, where="region = '06'", max_allowable_offset=0.005)
+for f in forests["features"]: f["properties"].update(nf.attrs["by_code"].get(f["properties"]["forestorgcode"], {"map_class": fia.NO_ESTIMATE}))
+Map.addLayer(forests, nf.attrs["viz"], "Forest land by national forest, FIA Oregon 412024")
+p = fia.plots("RI").fillna({"forest_type_group": "Nonforest"}).fillna("")
+groups = sorted(p["forest_type_group"].unique())
+pal = ["%02x%02x%02x" % tuple(int(c * 255) for c in colorsys.hsv_to_rgb(i / len(groups), .65, .8)) for i in range(len(groups))]
+fc = {"type": "FeatureCollection", "features": [{"type": "Feature", "geometry": r.pop("geometry"), "properties": r} for r in p.to_dict("records")]}
+Map.addLayer(fc, {"classProperty": "forest_type_group", "class_values": groups, "class_palette": pal, "styleParams": {"pointSize": 5}},
+             "FIA plots by forest type group (locations approximate)")
+```
+
+- Name layers with the attribute, "FIA" and the evaluation; plot maps show the sample, not stands. Say grey is
+  too uncertain, and give key numbers with SE and plots: the map does not replace the table. 30 m maps are TreeMap.
+
 ## FIA, LCMS and TreeMap are different things
 
 - FIA: design-based estimates from field plots, with errors; land use defines forest (a fresh clearcut is
