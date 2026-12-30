@@ -1158,21 +1158,6 @@ for _skill in georest_skills.list_skills().values():
                                   text=georest_skills.read_skill(_skill["name"])))
 
 
-def main(argv: Optional[list] = None) -> None:
-    """Entry point for ``georest-mcp``: serve over stdio. ``--local`` lets the
-    tools read local paths and write outputs (a server on the user's own
-    machine, such as the chat CLI's)."""
-    global LOCAL
-    parser = argparse.ArgumentParser(prog="georest-mcp", description="georest's MCP server, over stdio.")
-    parser.add_argument("--local", action="store_true",
-                        help="allow local paths and output files (default: public https URLs only)")
-    args = parser.parse_args(argv)
-    LOCAL = bool(args.local)
-    if not LOCAL:
-        # Every connection, redirect and follow-on link, not only the URL a
-        # tool was given: see _network.
-        _network.install()
-
 # ── FEMA: flood maps and disaster declarations ─────────────────────────
 
 @tool
@@ -1428,8 +1413,21 @@ def hurricanes() -> str:
     return answer(records(nhc.active_storms()))
 
 
-def main() -> None:
-    """Entry point for ``georest-mcp``: serve over stdio."""
+def main(argv: Optional[list] = None) -> None:
+    """Entry point for ``georest-mcp``: serve over stdio. ``--local`` lets the
+    tools read local paths and write outputs (a server on the user's own
+    machine, such as the chat CLI's)."""
+    global LOCAL
+    parser = argparse.ArgumentParser(prog="georest-mcp", description="georest's MCP server, over stdio.")
+    parser.add_argument("--local", action="store_true",
+                        help="allow local paths and output files (default: public https URLs only)")
+    args = parser.parse_args(argv)
+    LOCAL = bool(args.local)
+    if not LOCAL:
+        # Every connection, redirect and follow-on link, not only the URL a
+        # tool was given: see _network.
+        _network.install()
+
     mcp.run()
 
 
