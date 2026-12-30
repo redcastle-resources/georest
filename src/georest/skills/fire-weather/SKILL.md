@@ -49,7 +49,8 @@ Map.view()
 
 - NIFC's `discovered` is a date; the fire may have started any time that day. Start there and run 24 to 72 hours,
   or until `contained` for a short fire. Over 72 hours: raise `hourStep` (it is `max_hours=72` that refuses).
-- Mountain or Pacific local time reads better in a report: `table["valid_time"].dt.tz_localize("UTC").dt.tz_convert("America/Denver")`.
+- Mountain or Pacific local time reads better in a report: `table["valid_time"].dt.tz_convert("America/Denver")`
+  (the column is in UTC).
 - Before 2014 HRRR has no archive: use `georest.weather.gfs.getGFS` (2021 on) or say there is no gridded weather.
 
 ## The wind on the terrain

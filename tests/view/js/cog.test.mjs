@@ -5,7 +5,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createStore } from "../../../src/georest/view/static/js/state.js";
 import { createMapApi } from "../../../src/georest/view/static/js/api.js";
-import { NO_TILE, applyDocument } from "../../../src/georest/view/static/js/document.js";
+import { NO_TILE, applyDocument, bakedUrl } from "../../../src/georest/view/static/js/document.js";
+import { overzoom } from "../../../src/georest/view/static/js/engine/tileframes.js";
+import { queryTile } from "../../../src/georest/view/static/js/engine/tilequery.js";
 import { COLOR_NOTE, classesOf, cogChart, cogQuery } from "../../../src/georest/view/static/js/engine/cog.js";
 import { pluginFor } from "../../../src/georest/view/static/js/plugins/index.js";
 
@@ -91,6 +93,47 @@ test("an exported page draws its baked tiles: a folder template or inline data U
   assert.equal(b.item[0].url({ x: 1, y: 2 }, 9), "data:image/png;base64,AAA");
   assert.equal(b.item[1].url({ x: 1, y: 2 }, 9), NO_TILE);
   assert.equal(b.viz.maxZoom, 9);
+});
+
+// A layer of the whole country on a page that opens on a town: all of it at
+// zoom 4, and the tiles around the town at 5 to 9.
+const PART = { tiles: { "4/3/6": "data:A", "9/106/193": "data:B" }, maxZoom: 9, zooms: { 4: null, 9: [105, 192, 107, 194] } };
+
+test("a tile the page does not hold is its piece of the nearest one farther out", () => {
+  const url = bakedUrl(PART);
+  assert.equal(url({ x: 106, y: 193 }, 9), "data:B");
+  assert.equal(url({ x: 105, y: 192 }, 9), NO_TILE); // held, and empty there
+  assert.deepEqual(url({ x: 100, y: 200 }, 9), { url: "data:A", block: { size: 8192, x: 4 * 256, y: 8 * 256 } });
+  assert.deepEqual(url({ x: 7, y: 12 }, 5), { url: "data:A", block: { size: 512, x: 256, y: 0 } });
+  assert.equal(url({ x: 0, y: 0 }, 5), NO_TILE); // farther out there is nothing either
+  assert.equal(url({ x: 1, y: 1 }, 2), NO_TILE);
+});
+
+test("closer in than the page holds, a piece of a piece lines up", () => {
+  const url = overzoom(bakedUrl(PART), PART.maxZoom);
+  assert.deepEqual(url({ x: 212, y: 387 }, 10), { url: "data:B", block: { size: 512, x: 0, y: 256 } });
+  assert.deepEqual(url({ x: 201, y: 400 }, 10), { url: "data:A", block: { size: 16384, x: 9 * 256, y: 16 * 256 } });
+});
+
+test("Query and Chart area read the deepest zoom held over all of their place", () => {
+  const url = bakedUrl(PART);
+  const lng = (x) => (x / 512) * 360 - 180;
+  const inside = [lng(105.5), 40.1, lng(106.5), 40.4];
+  assert.equal(url.zoomOver(inside, 12), 9);
+  assert.equal(url.zoomOver(inside, 8), 4);
+  assert.equal(url.zoomOver([lng(100), 40.1, lng(106.5), 40.4], 12), 4);
+  assert.equal(url.zoomOver(inside, 2), 4);
+  assert.equal(bakedUrl({ tiles: {}, maxZoom: 9 }).zoomOver, undefined);
+});
+
+test("a query outside the held tiles reads the pixel the map shows", async () => {
+  const item = bakedUrl(PART);
+  const asked = [];
+  const loadPixel = async (u, px, py) => (asked.push([u, px, py]), [10, 20, 30, 255]);
+  await queryTile({ item, viz: { maxZoom: 9 } }, { id: "l", name: "L" }, { lng: -105.3, lat: 40.2 }, { zoom: 12 }, { loadPixel });
+  await queryTile({ item, viz: { maxZoom: 9 } }, { id: "l", name: "L" }, { lng: -100, lat: 38 }, { zoom: 12 }, { loadPixel });
+  assert.equal(asked[0][0], "data:B");
+  assert.equal(asked[1][0], "data:A");
 });
 
 // ---- Query ----

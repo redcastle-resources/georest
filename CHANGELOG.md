@@ -8,6 +8,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `georest.view._bake.bake` takes `max_bytes` and `max_seconds`, for a page with a size or time limit
+  (geeViz's hosted maps): each layer is baked to the deepest zoom that stays within them, every layer's
+  extent first, instead of the page being refused past 25 MB. With `view`, what the page opens on, a layer much
+  larger than that is baked sharp there first and coarse elsewhere (the viewer enlarges the nearest zoom the
+  page has), and a large vector layer gives its features around the view: a worldwide Zarr store came out sharp
+  to zoom 1, and a GeoParquet file of 10 million buildings was refused. Such a page also keeps four zooms farther
+  out than the one that shows all of a layer, where the layer used to vanish.
 - `georest chat`, a terminal chat with a model of your choice (Gemini, Vertex AI, Anthropic, OpenAI,
   Ollama or any OpenAI-compatible server) that has georest's MCP tools, with `georest login`,
   `georest logout`, `georest auth` and `georest help`. Keys go to the system keychain (environment
@@ -23,8 +30,51 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and "did you mean", shared by both MCP servers and the chat.
 - The `fia` skill: FIA estimates with their sampling errors, areas of interest, trends and reporting rules.
 
-### Fixed
+### Changed
 
+- A vector layer too heavy for the page's `max_bytes` leaves out its heaviest fields (`source["without"]`), never one
+  its viz names, and coordinates go in to a centimeter: Riyadh's roads carried each shape again as text.
+- A layer's tiles are baked into a page eight at a time (a time lapse's still one by one, for the chunk
+  cache), and a three band picture's inline tiles are WebP (about a seventh of their PNG): a Sentinel-2 scene inline to zoom 11 is 1.9 MB rather than 14 MB, and to zoom 12 is
+  7.2 MB where it was refused. Classes, ramps and wind, whose exact colors the page reads values from, are lossless
+  WebP: the same pixels in about half the bytes.
+- The frames of a time lapse that are steps of one Zarr store read a tile's cells together (`ArraySource.tile_many`):
+  a store that keeps many hours in a chunk had it decoded once an hour. A day of NOAA's hourly GFS analysis opened on
+  the United States bakes to its full detail there in 50 s, where it was sharp to zoom 1 after 90.
+
+### Fixed
+- `Map.export_html(filename)` with a COG or a tile archive drew a blank layer, with no message: the tiles go in a folder
+  beside the page, and the page asked for them on jsDelivr, where its `<base>` points for the viewer's files. They
+  are now asked for beside the page.
+- A saved page whose name has a `#`, `?` or `%` (`Survey #1.html`) drew its COG and tile archive layers
+  blank: the browser read the tile folder's name in the URL as a fragment or query. It is escaped in the URL now.
+- A map with two time lapses shown loads both. Adding the second turns the first off, and when that happened while
+  Earth Engine was still loading the first stopped with an error in the console and showed loading for good.
+- Turning on a time lapse while another one further up the list was showing turned both off.
+- Of two time lapses turned on while their frames load, the one turned on last shows. It was the one that
+  finished loading first, so turning one on while the other loaded could leave the other showing.
+- A time lapse's box was 5 px taller than its buttons and sliders: the frame's label had lost its line height. In a
+  narrow pane its sliders now end where the opacity slider does, not 5 px short of it.
+- Features with no number in a layer colored by `colorProperty` are gray, as those in no class are, not the
+  layer's own random color.
+- One dropped connection to an ArcGIS service left its layer off the map: the service's metadata was asked for
+  once. The viewer now asks again, up to three times, as it does for tiles. FEMA's flood service drops one connection in
+  several.
+- A STAC scene mapped with `{"bands": ["red", "green", "blue"]}` and no `asset` failed ("No band 'red'; the
+  bands are ['b1']") when the scene keeps one file per band, as Sentinel-2 does. Bands that name the scene's
+  files now open those files.
+- `Map.addLayer` drew a GeoDataFrame in a projected coordinate system with its meters read as degrees, so it
+  was nowhere on the map, and a date column raised `TypeError`. Tables now go on the map in degrees with
+  dates as text; one with no coordinate system whose coordinates are not degrees is refused, saying so.
+- `noaa.nws.alerts_geojson(shapes=True)` outlines the forecast zones of alerts that have no polygon (most of them:
+  all 17 in California on 2026-12-16), so they are on the map. `undrawn` and `zones_missing` say what is not.
+- `lidar.trees` counted birds and stray returns as trees (279 m in Boulder). Cells over `max_height` (default
+  120 m, just over the tallest tree known) are left out. `lidar.rasters` says how many of a flight's tiles it has read.
+- The skills: an alert is over at `ends` (they showed `expires`, when the message lapses, which for a quarter of
+  alerts is before the event starts); the flood map opens at zoom 14, where FEMA starts drawing its zones; lidar
+  reads the newest flight, not every one; the fire weather table's UTC times convert without an error.
+- `usgs.waterdata.to_rows` given a helper's DataFrame returned no rows, so a gauge with a century of record
+  read as a gauge with none. It now returns the table's rows.
 - The MCP `lcms_summary` accepts short Forest Service names ("Tonto", "Cave Creek") as the LCMS API's
   full ones.
 

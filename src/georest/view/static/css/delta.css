@@ -391,7 +391,7 @@ div.legend { margin: 8px calc(var(--leg-w) + var(--lrow-gap)) 0 calc(var(--op-in
 .tl .tlb.tlb-cum { width: 32px; font-size: 22px; }
 .tl-year { font-family: var(--dz-font-mono); font-weight: 600; font-size: 20px; color: var(--dz-orange); line-height: 1; white-space: nowrap; }
 /* in the block, the frame's date is the slider label, sized as the speed label */
-.tl .tl-row .tl-year { font-size: 11px; line-height: inherit; white-space: normal; }
+.tl .tl-row .tl-year { font-size: 11px; line-height: var(--tl-sl); white-space: normal; }
 .tl.loading .tl-row .tl-year { color: var(--dz-mute); }
 .tlb { width: 26px; height: 26px; border-radius: 7px; border: 0; display: grid; place-items: center; background: transparent; color: var(--dz-ink); font-size: 15px; cursor: pointer; padding: 0; flex: none; }
 .tlb:hover { background: var(--dz-raise); }
@@ -415,7 +415,7 @@ div.legend { margin: 8px calc(var(--leg-w) + var(--lrow-gap)) 0 calc(var(--op-in
   column-gap: 8px; row-gap: 2px; flex: 0 1 auto; min-width: 0; margin-left: auto; min-height: var(--tl-btn); align-content: center; }
 .tl-row { display: contents; }
 .tl-row .tl-lbl { grid-column: 1; min-width: 0; min-height: var(--tl-sl); line-height: var(--tl-sl); white-space: normal; color: var(--dz-mute); }
-.tl-row input[type="range"].dz { grid-column: 2; width: var(--op-w-inline); max-width: 100%; min-width: 0; height: var(--tl-sl); }
+.tl-row input[type="range"].dz { grid-column: 2; justify-self: end; width: var(--op-w-inline); max-width: 100%; min-width: 0; height: var(--tl-sl); }
 /* stacked rows: the opacity slider has its own line from the indent, so these
    start there too (label after), below the buttons */
 .layer.stack .tl-sl { flex-basis: 100%; margin-left: 0; height: auto; grid-template-columns: minmax(40px, var(--op-w-stack)) minmax(min-content, max-content); justify-content: start; }

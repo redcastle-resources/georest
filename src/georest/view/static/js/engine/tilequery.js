@@ -32,6 +32,15 @@ export function tileAt(lng, lat, zoom, maxZoom) {
   return { z, x: ((x % n) + n) % n, y, px: Math.min(255, Math.floor((X - x) * 256)), py: Math.min(255, Math.floor((Y - Math.floor(Y)) * 256)) };
 }
 
+// The tile to read at a point: the map's, or of a page that holds a layer's
+// deep zooms only in places (document.js bakedUrl), the deepest it has there.
+function readAt(urlFor, point, zoom, maxZoom) {
+  const t = tileAt(point.lng, point.lat, zoom, maxZoom);
+  if (!urlFor || typeof urlFor.zoomOver !== "function") return t;
+  const z = urlFor.zoomOver([point.lng, point.lat, point.lng, point.lat], t.z);
+  return tileAt(point.lng, point.lat, z, z);
+}
+
 // The legend class nearest a color, or null when none is within NEAREST_MAX.
 export function nearestClass(rgb, legend) {
   if (!legend || typeof legend !== "object") return null;
@@ -157,7 +166,7 @@ export async function queryTileFrames(target, layer, point, qctx, deps = {}) {
   const viz = target.viz || {};
   const frames = target.frames || [];
   const i = Math.min(Math.max(Number(target.shown()) || 0, 0), frames.length - 1);
-  const t = tileAt(point.lng, point.lat, qctx.zoom, viz.maxZoom);
+  const t = readAt((frames[i] || {}).urlFor, point, qctx.zoom, viz.maxZoom);
   const read = async (f) => {
     try {
       const px = await load(f.urlFor({ x: t.x, y: t.y }, t.z), t.px, t.py);
@@ -215,7 +224,7 @@ export async function queryTileFrames(target, layer, point, qctx, deps = {}) {
 // The Query tool's result for a tile layer: one value card.
 export async function queryTile(target, layer, point, qctx, deps = {}) {
   const viz = target.viz || {};
-  const t = tileAt(point.lng, point.lat, qctx.zoom, viz.maxZoom);
+  const t = readAt(target.item, point, qctx.zoom, viz.maxZoom);
   const url = target.item({ x: t.x, y: t.y }, t.z);
   const card = (bands, extra) => ({
     id: layer.id + "-v",

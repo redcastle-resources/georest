@@ -524,7 +524,10 @@ export async function tileChart(layer, area, cctx, deps = {}) {
   if (!rings.length) throw new Error("This area has no outline to chart tile layers over.");
   const bbox = bboxOf(rings);
   const maxZoom = Number.isFinite(Number(viz.maxZoom)) ? Number(viz.maxZoom) : 15;
-  const { z, tiles: all } = tileCover(bbox, cctx.zoom === undefined || cctx.zoom === null ? 10 : cctx.zoom, maxZoom);
+  const asked = cctx.zoom === undefined || cctx.zoom === null ? 10 : cctx.zoom;
+  // a page that holds the deep zooms only in places is read at the deepest it has over all of the area
+  const { zoomOver } = frames[0].urlFor;
+  const { z, tiles: all } = tileCover(bbox, typeof zoomOver === "function" ? zoomOver(bbox, Math.min(asked, maxZoom)) : asked, maxZoom);
   // tiles the area touches (checked at 256 px), each with its masks by size
   const tiles = all
     .map((t) => ({ ...t, masks: new Map([["256x256", maskedPixels(rings, z, t, 256, 256)]]) }))

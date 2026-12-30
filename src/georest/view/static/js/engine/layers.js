@@ -12,7 +12,7 @@
 // hooks below, and sync() stacks the frames in the timelapse's list slot.
 import { prepareViz, createColorCycle, normVecStyle, vectorClasses } from "./viz.js";
 import { classStyler } from "./vectorclasses.js";
-import { createTimelapse } from "./timelapse.js";
+import { createTimelapse, noteTurnOn, turnOnOrder } from "./timelapse.js";
 import { createTileOverlay, progressOf } from "./tiles.js";
 import { templateUrl } from "./tileframes.js";
 import { createVectorTileOverlay, tileBounds, flatten } from "./vectortiles.js";
@@ -438,7 +438,10 @@ export function createLayerEngine(gmap, store, deps = {}) {
 
   // loader: the frame loader (engine/timelapse.js eeFrameLoader by default;
   // a time-enabled ArcGIS service's is esri/timelapse.js)
-  function addTimelapse(layer, loader) {
+  function addTimelapse(given, loader) {
+    // As it is now: a time lapse added after this one may have turned it off
+    // while Earth Engine was loading.
+    const layer = { ...given, ...store.get().layers.find((l) => l.id === given.id) };
     const r = {
       id: layer.id,
       kind: layer.kind,
@@ -602,7 +605,7 @@ export function createLayerEngine(gmap, store, deps = {}) {
     if (!r) return;
     r.visible = !!on;
     if (r.timelapse) {
-      r.tl.setVisible(r.visible);
+      if (r.tl) r.tl.setVisible(r.visible);
       frameLoading(r);
       return changed();
     }
@@ -618,7 +621,7 @@ export function createLayerEngine(gmap, store, deps = {}) {
     const r = recs.get(id);
     if (!r) return;
     r.opacity = a;
-    if (r.timelapse) r.tl.render();
+    if (r.timelapse) r.tl && r.tl.render();
     else if (r.dataType) {
       r.opacityTouched = true;
       applyDataStyle(r);
@@ -628,6 +631,7 @@ export function createLayerEngine(gmap, store, deps = {}) {
 
   function removeLayer(layer) {
     const r = recs.get(layer.id);
+    turnOnOrder(store).delete(layer.id); // noted while Earth Engine signed in, maybe never made
     if (!r) return;
     recs.delete(layer.id);
     if (r.tl) r.tl.dispose();
@@ -725,9 +729,30 @@ export function createLayerEngine(gmap, store, deps = {}) {
     return { parts: overlay.loadedParts(zoom) || [], displayField: (r.info && r.info.displayField) || null };
   };
 
+  // A time lapse's turn-on order is noted as the store changes, so one turned
+  // on before it is made (while Earth Engine signs in) keeps its place; once
+  // made, the time lapse notes its own.
+  let seenOn = new Map();
+  function noteTurnOns(layers) {
+    const now = new Map();
+    for (const l of layers) {
+      if (!isTimelapse(l)) continue;
+      const r = recs.get(l.id);
+      if (l.visible && seenOn.get(l.id) !== true && !(r && r.tl)) noteTurnOn(store, l.id);
+      now.set(l.id, !!l.visible);
+    }
+    seenOn = now;
+  }
+  noteTurnOns(store.get().layers);
+
   // React to the store: visibility, opacity and order are state.
   store.on("change:layers", (layers) => {
+    if (store.get().layers === layers) noteTurnOns(layers);
     layers.forEach((l) => {
+      // Turning a time lapse on turns the others off, here, and that change has
+      // run through this already with the newer list: the rest of this one
+      // would turn them on again.
+      if (store.get().layers !== layers) return;
       const r = recs.get(l.id);
       if (!r) return;
       if (l.visible !== r.visible) setLayerVisible(l.id, l.visible);

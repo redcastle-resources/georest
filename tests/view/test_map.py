@@ -165,6 +165,24 @@ def test_a_table_with_geometry_and_a_geo_interface():
     assert m.document()["layers"][1]["source"]["geojson"]["features"][0]["properties"] == {"n": 1}
 
 
+def test_a_geodataframe_in_meters_is_drawn_in_degrees_and_its_dates_as_text():
+    """``__geo_interface__`` keeps a table's own coordinates: Albers meters
+    went on the map as degrees and drew nowhere, with no error."""
+    gpd = pytest.importorskip("geopandas")
+    import datetime
+    g = gpd.GeoDataFrame({"day": [datetime.datetime(2024, 1, 2)]}, geometry=gpd.points_from_xy([-105.2], [39.9]),
+                         crs=4326)
+    m = mapper()
+    m.addLayer(g.to_crs(5070), name="Gauge")
+    m.addLayer(g.to_crs(5070).geometry, name="Only geometry")
+    for layer in m.document()["layers"]:
+        (f,) = layer["source"]["geojson"]["features"]
+        assert f["geometry"]["coordinates"] == pytest.approx([-105.2, 39.9])
+    assert m.document()["layers"][0]["source"]["geojson"]["features"][0]["properties"] == {"day": "2024-01-02T00:00:00"}
+    with pytest.raises(ValueError, match="set_crs"):
+        m.addLayer(g.to_crs(5070).set_crs(None, allow_override=True), name="Unnamed")
+
+
 def test_view_and_commands():
     m = mapper()
     m.setCenter(-105, 40, 9)

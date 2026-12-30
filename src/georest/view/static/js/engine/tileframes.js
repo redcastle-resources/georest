@@ -44,7 +44,12 @@ export function overzoom(urlFor, maxZoom) {
     const k = 2 ** (z - mz);
     const px = Math.floor(c.x / k);
     const py = Math.floor(c.y / k);
-    return { url: urlFor({ x: px, y: py }, mz), block: { size: 256 * k, x: (c.x - px * k) * 256, y: (c.y - py * k) * 256 } };
+    const u = urlFor({ x: px, y: py }, mz);
+    const x = (c.x - px * k) * 256;
+    const y = (c.y - py * k) * 256;
+    // itself a piece of a tile farther out (document.js bakedUrl): a piece of that piece
+    if (u && typeof u === "object" && u.block) return { ...u, block: { size: u.block.size * k, x: u.block.x * k + x, y: u.block.y * k + y } };
+    return { url: u, block: { size: 256 * k, x, y } };
   };
 }
 

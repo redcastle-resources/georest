@@ -14,12 +14,15 @@ GFS) for an area, a past date or a time lapse: load `weather`.
 from georest.noaa import nws
 
 alerts = nws.alerts(point=(-95.37, 29.76))          # or area="TX" (a state or marine area); neither: nationwide
-alerts[["event", "severity", "urgency", "headline", "onset", "expires", "has_polygon"]]
+alerts[["event", "severity", "urgency", "headline", "onset", "ends", "has_polygon"]]
 red_flags = nws.alerts(area="CO", event="Red Flag Warning")
 severe = nws.alerts(area="OK", severity="Severe")   # "Extreme", "Severe", "Moderate", "Minor"
 ```
 
 With `point`, every row is in effect at that point, whatever its `area` text lists.
+
+Say when an alert is over from `ends`, never from `expires`: `expires` is when the NWS's message lapses (it is
+reissued before then), and is often before the event even starts. `ends` missing: no end time is given.
 
 ## The forecast and conditions now at a place
 
@@ -64,10 +67,11 @@ counties = openfema.declarations(number=4332)                              # one
 ```python
 from georest.view import Map
 
-fc = nws.alerts_geojson(area="CO")
+fc = nws.alerts_geojson(area="CO", shapes=True)     # shapes: outline the forecast zones; most alerts have no polygon
+print(len(fc["features"]), "alerts,", len(fc["undrawn"]), "not on the map; zones missing:", fc["zones_missing"])
 Map.addLayer(fc, {"classProperty": "severity", "class_values": ["Extreme", "Severe", "Moderate", "Minor"],
                   "class_palette": ["7f0000", "d62728", "ff9900", "ffd700"], "fillOpacity": 0.3,
-                  "hoverFields": ["event", "headline", "expires"]}, "NWS alerts by severity")
+                  "hoverFields": ["event", "headline", "ends"]}, "NWS alerts by severity")
 Map.centerObject([-109.1, 36.9, -101.9, 41.1])
 Map.turnOnInspector()
 Map.view()
@@ -75,8 +79,11 @@ Map.view()
 
 ## Pitfalls
 
-- "No alerts" means the NWS lists none right now, never "no hazard". An alert issued for forecast zones has no
-  polygon (`has_polygon` False): the map misses it, the `alerts` table does not.
+- "No alerts" means the NWS lists none right now, never "no hazard".
+- Most alerts are issued for forecast zones and have no polygon (`has_polygon` False). Without `shapes=True` the map
+  leaves them off, and can be empty while the table lists a dozen. If `undrawn` or `zones_missing` is not empty, say
+  what the map leaves out.
+- `shapes=True` takes one area, or a point. For the whole country add `event=` or `severity=`.
 - No declared disaster means no federal declaration, not that nothing happened.
 - Alerts, forecasts and observations are live: say the time you read them. Past alerts are not kept here; for past
   weather use the `weather` skill (HRRR from 2014, GFS from 2021).

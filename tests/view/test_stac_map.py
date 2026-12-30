@@ -103,3 +103,19 @@ def test_three_stacked_assets_draw_as_rgb_by_default(files):  # noqa: F811 - the
     assert layer["viz"]["bands"] == ["red", "green", "blue"]
     from georest.view import _cogroutes
     assert _cogroutes.REGISTRY[layer["source"]["id"]].plan.mode == "rgb"
+
+
+def test_bands_that_are_the_scenes_files_need_no_asset(files):  # noqa: F811 - the files fixture, imported
+    """A Sentinel-2 scene keeps a file per band. Without "asset" its first
+    file was opened and "No band 'red'; the bands are ['b1']" came back."""
+    it = scene("b", "s2", {"nir": files["nir"], "red": files["red"], "green": files["red"], "blue": files["nir"]})
+    m = mapper()
+    with patched_stac(fetch_json=web_for(files, [it])):
+        m.addLayer(row("b", cid="s2"), {"bands": ["red", "green", "blue"], "min": 0, "max": 3000}, "Color")
+        m.addLayer(pd.DataFrame([row("b", cid="s2")]), {"bands": "red", "min": 0, "max": 3000}, "Red")
+        m.addTimeLapse(pd.DataFrame([row("b", cid="s2")]), {"bands": ["red"], "min": 0, "max": 3000}, "Reds")
+        with pytest.raises(ValueError, match="No band 'swir'"):
+            m.addLayer(row("b", cid="s2"), {"bands": ["swir"], "min": 0, "max": 3000}, "None such")
+    color, red, reds = validate(m.document())["layers"]
+    assert color["viz"]["bands"] == ["red", "green", "blue"]
+    assert color["type"] == red["type"] == "cog" and reds["type"] == "cog.timelapse"
