@@ -52,6 +52,49 @@ def _sniff_refs(path: str) -> bool:
 
 _BUCKETS = ("gs://", "s3://", "az://", "abfs://")
 _PROBED: dict = {}
+#: bytes of a remote .json file read to tell a Kerchunk reference from GeoJSON
+_SNIFF_BYTES = 512
+#: seconds to wait for them
+_SNIFF_TIMEOUT = 15
+_SNIFFED: dict = {}
+
+
+def _head_of(url: str, storage_options=None) -> bytes:
+    """The first _SNIFF_BYTES of a web or bucket file, or b"" when it cannot
+    be read."""
+    try:
+        if url.lower().startswith(("http://", "https://")):
+            import urllib.request
+
+            from ..cloud._http import _USER_AGENT, _open
+            req = urllib.request.Request(url, headers={"Range": f"bytes=0-{_SNIFF_BYTES - 1}",
+                                                       "User-Agent": _USER_AGENT})
+            # a server that ignores the range sends the whole file: read only the start
+            with _open(req, timeout=_SNIFF_TIMEOUT) as resp:
+                return resp.read(_SNIFF_BYTES)
+        from ..storage import filesystem, options_for
+        opts = options_for(url, storage_options)
+        key = url.split("://", 1)[1]
+        for attempt in (opts, {**opts, "anon": True} if url.startswith(("s3://", "az://", "abfs://")) else
+                        {**opts, "token": "anon"}):
+            try:
+                with filesystem(url, attempt).open(key, "rb") as fh:
+                    return fh.read(_SNIFF_BYTES)
+            except Exception:  # noqa: BLE001 - try anonymously (a public bucket)
+                continue
+    except Exception:  # noqa: BLE001 - unreadable: not a reference georest can tell
+        pass
+    return b""
+
+
+def _remote_is_refs(url: str, storage_options=None) -> bool:
+    """Whether a .json file on the web or in a bucket starts like a Kerchunk
+    reference (not GeoJSON): its first bytes are read once per URL."""
+    key = (url, repr(sorted((storage_options or {}).items())))
+    if key not in _SNIFFED:
+        head = _head_of(url, storage_options).decode("utf-8", errors="ignore")
+        _SNIFFED[key] = bool(_REFS_HEAD.match(head))
+    return _SNIFFED[key]
 
 
 def _bucket_is_zarr(url: str, storage_options=None) -> bool:
@@ -82,8 +125,9 @@ def kind_of(src, storage_options=None) -> str | None:
     """"zarr", "netcdf" (NetCDF or HDF5), "kerchunk" (a reference file), or
     None for anything else. Local paths are looked at (a folder holding Zarr
     metadata, a JSON file that starts like a reference); a bucket URL with
-    no file extension is asked for Zarr metadata (once); web URLs only by
-    name."""
+    no file extension is asked for Zarr metadata (once); a .json file on the
+    web or in a bucket has its first bytes read (once) to tell a reference
+    from GeoJSON; other web URLs are told by name."""
     if not isinstance(src, (str, os.PathLike)):
         return None
     s = str(src).strip()
@@ -105,6 +149,9 @@ def kind_of(src, storage_options=None) -> str | None:
     elif s.lower().startswith(_BUCKETS) and "." not in low.rsplit("/", 1)[-1] and low.count("/") >= 1:
         if _bucket_is_zarr(s, storage_options):
             return "zarr"
+    elif low.endswith(".json") and s.lower().startswith(("http://", "https://") + _BUCKETS):
+        if _remote_is_refs(s, storage_options):
+            return "kerchunk"
     return None
 
 

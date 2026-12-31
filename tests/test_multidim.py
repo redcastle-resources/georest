@@ -143,6 +143,87 @@ def test_a_point_is_the_array_value(which, request):
     assert np.isnan(outside.loc[0, "temp"])
 
 
+@pytest.fixture
+def web(tmp_path):
+    """tmp_path over http, counting the requests for each path."""
+    import collections
+    import http.server
+    import threading
+    asked = collections.Counter()
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **k):
+            super().__init__(*a, directory=str(tmp_path), **k)
+
+        def do_GET(self):
+            asked[self.path] += 1
+            super().do_GET()
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}/", asked
+    srv.shutdown()
+
+
+def web_refs(tmp_path, zarr_v2, base, name):
+    """A reference named ``name`` in tmp_path whose chunks are files of
+    ``zarr_v2`` at ``base`` (a web server over tmp_path)."""
+    local = json.loads(open(kerchunk_refs(zarr_v2, tmp_path / "local.json"), encoding="utf-8").read())
+    prefix = "file://" + str(tmp_path).replace("\\", "/") + "/"
+    refs = {k: ["{{u}}" + v[0][len(prefix):], v[1], v[2]] if isinstance(v, list) else v
+            for k, v in local["refs"].items()}
+    with open(tmp_path / name, "w", encoding="utf-8") as fh:
+        json.dump({"version": 1, "templates": {"u": base}, "refs": refs}, fh)
+    return base + name
+
+
+def test_a_kerchunk_reference_on_the_web_reads_its_chunks_from_the_web(tmp_path, zarr_v2, web):
+    """A reference and the files its chunks are in, both served over http
+    (zarr 3 reads them through an asynchronous filesystem)."""
+    base, _asked = web
+    col = multidim.open_multidim(web_refs(tmp_path, zarr_v2, base, "weather.json"))
+    assert col.labels == TIMES
+    lon, lat = lonlat(10, 20)
+    assert list(col.sample_points([lon], [lat])["temp"]) == [value(t, 10, 20) for t in range(3)]
+
+
+def test_a_json_url_is_a_kerchunk_reference_by_its_first_bytes(tmp_path, zarr_v2, web):
+    """A reference on the web without a Kerchunk name (NSIDC's are
+    monthly.json) is told by its start, read once, and maps as a time lapse."""
+    base, asked = web
+    url = web_refs(tmp_path, zarr_v2, base, "monthly.json")
+    assert multidim.kind_of(url) == "kerchunk"
+    assert multidim.is_multidim(url) and classify(url)[0] == "multidim"
+    assert asked["/monthly.json"] == 1  # asked once, whatever asks again
+    m = mapper()
+    m.addTimeLapse(url, {"variable": "temp", "time": slice("2024-01-02", None), **VIZ})
+    (layer,) = validate(m.document())["layers"]
+    assert [f["label"] for f in layer["source"]["frames"]] == TIMES[1:]
+
+
+def test_a_geojson_url_stays_geojson_and_only_json_urls_are_read(tmp_path, web):
+    base, asked = web
+    (tmp_path / "places.json").write_text(json.dumps({"type": "FeatureCollection", "features": []}))
+    (tmp_path / "scene.tif").write_bytes(b"II*\x00")
+    assert multidim.kind_of(base + "places.json") is None
+    assert classify(base + "places.json")[0] == "geojson_url"
+    assert multidim.kind_of(base + "scene.tif") is None
+    assert multidim.kind_of(base + "weather.refs.json") == "kerchunk"  # by name: not read
+    assert set(asked) == {"/places.json"}
+
+
+def test_an_unreachable_json_url_is_not_a_reference(monkeypatch):
+    import socket
+    with socket.socket() as s:  # a port nothing listens on
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    monkeypatch.setattr("georest.multidim._detect._SNIFF_TIMEOUT", 2)
+    assert multidim.kind_of(f"http://127.0.0.1:{port}/monthly.json") is None
+
+
 def test_one_variable_and_one_step(zarr_v3):
     src = multidim.open_multidim(zarr_v3, variable="rh", select={"time": "2024-01-02"})
     assert isinstance(src, multidim.ArraySource)

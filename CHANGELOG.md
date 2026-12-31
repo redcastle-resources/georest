@@ -15,6 +15,18 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `tide_stations`, `tides` and `hurricanes`. The server's instructions carry the hazard
   rules alongside the FIA ones.
 
+### Fixed
+
+- `open_multidim` opens a Kerchunk reference whose chunks are on the web or in a bucket. With zarr 3 it
+  failed with "Reference-FS's target filesystem must have same value of asynchronous"; only references to
+  local files opened. `03_formats.ipynb`'s Kerchunk example is now NOAA/NSIDC's sea ice record on Source
+  Cooperative, mapped as a time lapse, in place of NEX-GDDP-CMIP6, whose references Planetary Computer no
+  longer signs.
+- A Kerchunk reference on the web or in a bucket is known by its first bytes, not only by a Kerchunk name
+  (`.kerchunk.json`, `.refs.json`): `Map.addLayer` and `Map.addTimeLapse` take NSIDC's `monthly.json` as a
+  data cube rather than as GeoJSON. Only `.json` URLs are read, once each, at most 512 bytes; one that cannot
+  be read is treated as before.
+
 ## [0.8.0] - 2026-12-29
 
 ### Added

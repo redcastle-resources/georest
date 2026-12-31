@@ -556,12 +556,23 @@ def _open_kerchunk(src, storage_options):
     import xarray as xr
     url = _store_url(src)
     opts = _fsspec_options(url, storage_options) if _remote(url) else {}
-    fs = fsspec.filesystem("reference", fo=url if _remote(url) else os.fspath(src), target_options=opts,
-                           remote_options=dict(storage_options or {}), skip_instance_cache=True)
+    fo = url if _remote(url) else os.fspath(src)
+    kw = {"engine": "zarr", "chunks": None, "decode_coords": "all", "consolidated": False, "zarr_format": 2}
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=".*[Cc]onsolidated metadata.*")
-        return xr.open_dataset(fs.get_mapper(""), engine="zarr", chunks=None, decode_coords="all",
-                               consolidated=False, zarr_format=2)
+        try:
+            from zarr.storage import FsspecStore  # zarr 3
+        except ImportError:  # zarr 2 reads a mapper
+            fs = fsspec.filesystem("reference", fo=fo, target_options=opts,
+                                   remote_options=dict(storage_options or {}), skip_instance_cache=True)
+            return xr.open_dataset(fs.get_mapper(""), **kw)
+        # zarr 3 reads asynchronously, and a reference filesystem must match the
+        # filesystems of the files it points at: a web or bucket one is opened
+        # asynchronous too (a local one is wrapped)
+        fs = fsspec.filesystem("reference", fo=fo, target_options=opts, asynchronous=True,
+                               remote_options={**(storage_options or {}), "asynchronous": True},
+                               skip_instance_cache=True)
+        return xr.open_dataset(FsspecStore(fs, read_only=True, path=""), **kw)
 
 
 def open_multidim(src, variable=None, *, select=None, crs=None, storage_options=None):
